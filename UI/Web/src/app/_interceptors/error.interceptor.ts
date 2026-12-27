@@ -111,14 +111,21 @@ function handleValidationError(error: any, toastr: ToastrService) {
         toast('errors.download', toastr, error.status);
         return;
       }
-      toast(error.error, toastr,
+      toast(extractMessage(error.error), toastr,
         translate('errors.error-code', {num: error.status}));
     } else {
-      toast(error.statusText === 'OK' ? error.error : error.statusText,
+      toast(error.statusText === 'OK' ? extractMessage(error.error) : error.statusText,
         toastr,
         translate('errors.error-code', {num: error.status}));
     }
   }
+}
+
+
+function extractMessage(body: any): string {
+  if (typeof body === 'string') return body;
+  const msg = body?.message ?? body?.detail ?? body?.title;
+  return typeof msg === 'string' && msg.trim() !== '' ? msg : translate('errors.generic');
 }
 
 function handleForbiddenError(error: any, toastr: ToastrService) {
@@ -174,8 +181,10 @@ function handleAuthError(
     localStorage.setItem(AUTH_URL_KEY, path);
   }
 
-  if (error.error && error.error !== 'Unauthorized') {
-    toast(translate(error.error), toastr);
+  const hadSession = !!accountService.currentUser();
+  const authMsg = typeof error.error === 'string' ? error.error : error.error?.message;
+  if (hadSession && typeof authMsg === 'string' && authMsg.trim() !== '' && authMsg !== 'Unauthorized') {
+    toast(authMsg, toastr);
   }
 
   accountService.logout(req.method === 'GET' && req.url.endsWith('/api/account'));

@@ -8,12 +8,14 @@ using Kavita.API.Services.Plus;
 using Kavita.API.Services.Reading;
 using Kavita.API.Services.SignalR;
 using Kavita.Common.Extensions;
+using Kavita.Database;
 using Kavita.Database.Tests;
 using Kavita.Models.Builders;
 using Kavita.Models.DTOs.Progress;
 using Kavita.Models.DTOs.Reader;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
+using Kavita.Models.Entities.Progress;
 using Kavita.Models.Entities.User;
 using Kavita.Services.Builders;
 using Kavita.Services.Reading;
@@ -39,6 +41,34 @@ public class ReaderServiceTests(ITestOutputHelper testOutputHelper) : AbstractDb
          Substitute.For<IScrobblingService>(), Substitute.For<IReadingSessionService>(),
          Substitute.For<IClientInfoAccessor>(), Substitute.For<IEntityNamingService>(),
          Substitute.For<ILocalizationService>(), Substitute.For<IBookService>());
+    }
+
+    /// <summary>
+    /// A finished reading session on one chapter. Setup mocks the reading session service, so saving progress adds none
+    /// </summary>
+    private static async Task AddReadingSession(DataContext context, int userId, int chapterId, int seriesId, DateTime readAtUtc)
+    {
+        var chapter = await context.Chapter.Include(c => c.Volume).ThenInclude(v => v.Series).SingleAsync(c => c.Id == chapterId);
+        context.AppUserReadingSession.Add(new AppUserReadingSession
+        {
+            AppUserId = userId,
+            IsActive = false,
+            StartTimeUtc = readAtUtc,
+            EndTimeUtc = readAtUtc,
+            ActivityData =
+            [
+                new AppUserReadingSessionActivityData
+                {
+                    ChapterId = chapterId,
+                    VolumeId = chapter.VolumeId,
+                    SeriesId = seriesId,
+                    LibraryId = chapter.Volume.Series.LibraryId,
+                    StartTimeUtc = readAtUtc,
+                    EndTimeUtc = readAtUtc,
+                }
+            ],
+        });
+        await context.SaveChangesAsync();
     }
 
     #region FormatBookmarkFolderPath
@@ -836,6 +866,140 @@ public class ReaderServiceTests(ITestOutputHelper testOutputHelper) : AbstractDb
         var actualChapter = await unitOfWork.ChapterRepository.GetChapterAsync(nextChapter);
         Assert.NotNull(actualChapter);
         Assert.Equal("A.cbz", actualChapter.Range);
+    }
+
+    [Theory]
+    [InlineData(true, 3, "184")]
+    [InlineData(true, 2, "A.cbz")]
+    [InlineData(false, 4, "185")]
+    public async Task NextAndPrev_LooseLeafVolumesAndSpecials_FollowReadingOrder(bool next, int chapterId, string expectedRange)
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var readerService = Setup(unitOfWork);
+
+        var library = new LibraryBuilder("Test Lib", LibraryType.Manga).Build();
+        context.Library.Add(library);
+        await context.SaveChangesAsync();
+
+        var series = new SeriesBuilder("Test")
+            .WithLibraryId(library.Id)
+            .WithVolume(new VolumeBuilder(Parser.LooseLeafVolume)
+                .WithChapter(new ChapterBuilder("184").Build())
+                .WithChapter(new ChapterBuilder("185").Build())
+                .Build())
+            .WithVolume(new VolumeBuilder("21")
+                .WithChapter(new ChapterBuilder(Parser.DefaultChapter).Build())
+                .Build())
+            .WithVolume(new VolumeBuilder(Parser.SpecialVolume)
+                .WithChapter(new ChapterBuilder("A.cbz")
+                    .WithIsSpecial(true)
+                    .WithSortOrder(Parser.SpecialVolumeNumber + 1)
+                    .WithPages(1)
+                    .Build())
+                .Build())
+            .Build();
+
+        context.Series.Add(series);
+        context.AppUser.Add(new AppUser { UserName = "majora2007" });
+        await context.SaveChangesAsync();
+
+        var chapter = await unitOfWork.ChapterRepository.GetChapterAsync(chapterId);
+        var resultId = next
+            ? await readerService.GetNextChapterIdAsync(1, chapter!.VolumeId, chapterId, 1)
+            : await readerService.GetPrevChapterIdAsync(1, chapter!.VolumeId, chapterId, 1);
+
+        var actual = resultId == -1 ? null : await unitOfWork.ChapterRepository.GetChapterAsync(resultId);
+        Assert.Equal(expectedRange, actual?.Range);
+    }
+
+    [Fact]
+    public async Task GetContinuePoint_FullyReadAnchor_ReturnsNextEvenIfRead()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var readerService = Setup(unitOfWork);
+
+        var library = new LibraryBuilder("Test Lib", LibraryType.Manga).Build();
+        context.Library.Add(library);
+        await context.SaveChangesAsync();
+
+        var series = new SeriesBuilder("Test")
+            .WithLibraryId(library.Id)
+            .WithVolume(new VolumeBuilder(Parser.LooseLeafVolume)
+                .WithChapter(new ChapterBuilder("184").WithPages(1).Build())
+                .WithChapter(new ChapterBuilder("185").WithPages(1).Build())
+                .Build())
+            .WithVolume(new VolumeBuilder("1")
+                .WithChapter(new ChapterBuilder(Parser.DefaultChapter).WithPages(1).Build())
+                .Build())
+            .WithVolume(new VolumeBuilder("2")
+                .WithChapter(new ChapterBuilder(Parser.DefaultChapter).WithPages(1).Build())
+                .Build())
+            .WithVolume(new VolumeBuilder(Parser.SpecialVolume)
+                .WithChapter(new ChapterBuilder("Omake").WithIsSpecial(true).WithSortOrder(Parser.SpecialVolumeNumber + 1).WithPages(1).Build())
+                .Build())
+            .Build();
+
+        context.Series.Add(series);
+        var user = new AppUser { UserName = "majora2007", Libraries = [library] };
+        context.AppUser.Add(user);
+        await context.SaveChangesAsync();
+
+        // Everything read long ago, then volume 2 read again last night
+        await readerService.MarkSeriesAsRead(user, 1);
+        await unitOfWork.CommitAsync();
+        var longAgo = new DateTime(2025, 8, 7, 0, 0, 0, DateTimeKind.Utc);
+        await AddReadingSession(context, user.Id, 1, 1, longAgo);
+        await AddReadingSession(context, user.Id, 2, 1, longAgo);
+        await AddReadingSession(context, user.Id, 3, 1, longAgo);
+        await AddReadingSession(context, user.Id, 5, 1, longAgo);
+        await AddReadingSession(context, user.Id, 4, 1, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc));
+
+        var continuePoint = await readerService.GetContinuePoint(1, 1);
+
+        Assert.Equal("184", continuePoint.Range);
+    }
+
+    [Fact]
+    public async Task GetContinuePoint_NewerPartlyReadLooseChapter_WinsOverOlderPartlyReadVolume()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var readerService = Setup(unitOfWork);
+
+        var library = new LibraryBuilder("Test Lib", LibraryType.Manga).Build();
+        context.Library.Add(library);
+        await context.SaveChangesAsync();
+
+        var series = new SeriesBuilder("Test")
+            .WithLibraryId(library.Id)
+            .WithVolume(new VolumeBuilder("1")
+                .WithChapter(new ChapterBuilder(Parser.DefaultChapter).WithPages(10).Build())
+                .Build())
+            .WithVolume(new VolumeBuilder("2")
+                .WithChapter(new ChapterBuilder(Parser.DefaultChapter).WithPages(10).Build())
+                .Build())
+            .WithVolume(new VolumeBuilder(Parser.LooseLeafVolume)
+                .WithChapter(new ChapterBuilder("184").WithPages(10).Build())
+                .Build())
+            .Build();
+
+        context.Series.Add(series);
+        context.AppUser.Add(new AppUser { UserName = "majora2007", Libraries = [library] });
+        await context.SaveChangesAsync();
+
+        foreach (var (chapterId, page) in new[] { (1, 10), (2, 4), (3, 3) })
+        {
+            await readerService.SaveReadingProgress(new ProgressDto
+            {
+                ChapterId = chapterId, PageNum = page, VolumeId = chapterId, SeriesId = 1, LibraryId = 1,
+            }, 1);
+        }
+        await AddReadingSession(context, 1, 1, 1, new DateTime(2024, 3, 10, 0, 0, 0, DateTimeKind.Utc));
+        await AddReadingSession(context, 1, 3, 1, new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc));
+        await AddReadingSession(context, 1, 2, 1, new DateTime(2024, 3, 10, 0, 0, 0, DateTimeKind.Utc));
+
+        var continuePoint = await readerService.GetContinuePoint(1, 1);
+
+        Assert.Equal("184", continuePoint.Range);
     }
 
     [Fact]
@@ -2202,7 +2366,7 @@ public class ReaderServiceTests(ITestOutputHelper testOutputHelper) : AbstractDb
     }
 
     [Fact]
-    public async Task GetContinuePoint_ShouldReturnFirstChapter_WhenAllRead()
+    public async Task GetContinuePoint_ShouldReturnLastReadChapter_WhenAllRead()
     {
         var (unitOfWork, context, _) = await CreateDatabase();
         var readerService = Setup(unitOfWork);
@@ -2266,11 +2430,11 @@ public class ReaderServiceTests(ITestOutputHelper testOutputHelper) : AbstractDb
 
         var nextChapter = await readerService.GetContinuePoint(1, 1);
 
-        Assert.Equal("1", nextChapter.Range);
+        Assert.Equal("21", nextChapter.Range);
     }
 
     [Fact]
-    public async Task GetContinuePoint_ShouldReturnFirstChapter_WhenAllReadAndAllChapters()
+    public async Task GetContinuePoint_ShouldReturnLastChapter_WhenAllReadAndAllChapters()
     {
         var (unitOfWork, context, _) = await CreateDatabase();
         var readerService = Setup(unitOfWork);
@@ -2313,7 +2477,7 @@ public class ReaderServiceTests(ITestOutputHelper testOutputHelper) : AbstractDb
 
         var nextChapter = await readerService.GetContinuePoint(1, 1);
 
-        Assert.Equal("11", nextChapter.Range);
+        Assert.Equal("3", nextChapter.Range);
     }
 
     [Fact]

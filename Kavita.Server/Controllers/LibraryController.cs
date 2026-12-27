@@ -23,7 +23,6 @@ using Kavita.Models.DTOs.SignalR;
 using Kavita.Models.DTOs.System;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
-using Kavita.Models.Entities.Metadata;
 using Kavita.Models.Entities.User;
 using Kavita.Models.Extensions;
 using Kavita.Server.Attributes;
@@ -69,7 +68,6 @@ public class LibraryController(
         ValidateMetadataProvider(dto.Type, dto.MetadataProvider);
 
         var library = new LibraryBuilder(dto.Name, dto.Type)
-            .WithFolders(dto.Folders.Select(x => new FolderPath {Path = x}).Distinct().ToList())
             .WithFolderWatchMode(dto.FolderWatchMode ?? FolderWatchMode.Automatic)
             .WithIncludeInDashboard(dto.IncludeInDashboard)
             .WithManageCollections(dto.ManageCollections)
@@ -79,6 +77,7 @@ public class LibraryController(
             .WithEnableMetadata(dto.EnableMetadata)
             .WithMetadataProvider(dto.MetadataProvider)
             .Build();
+        library.SyncFolders(dto.Folders);
 
         library.LibraryFileTypes = dto.FileGroupTypes
             .Select(t => new LibraryFileTypeGroup() {FileTypeGroup = t, LibraryId = library.Id})
@@ -109,7 +108,7 @@ public class LibraryController(
 
         unitOfWork.LibraryRepository.Add(library);
 
-        var admins = (await unitOfWork.UserRepository.GetAdminUsersAsync(ct)).ToList();
+        var admins = (await unitOfWork.UserRepository.GetAdminUsersAsync(AppUserIncludes.SideNavStreams, ct)).ToList();
         foreach (var admin in admins)
         {
             admin.Libraries ??= [];
@@ -120,26 +119,12 @@ public class LibraryController(
 
         logger.LogInformation("Created a new library: {LibraryName}", library.Name.Sanitize());
 
-        // Assign all the necessary users with this library side nav
-        var userIds = admins.Select(u => u.Id).ToList();
-        var userNeedingNewLibrary = (await unitOfWork.UserRepository.GetAllUsersAsync(AppUserIncludes.SideNavStreams, ct: ct))
-            .Where(u => userIds.Contains(u.Id))
-            .ToList();
-
-        foreach (var user in userNeedingNewLibrary)
+        foreach (var admin in admins)
         {
-            user.CreateSideNavFromLibrary(library);
-            unitOfWork.UserRepository.Update(user);
+            admin.CreateSideNavFromLibrary(library);
         }
 
         if (!await unitOfWork.CommitAsync(ct)) return BadRequest(await localizationService.TranslateAsync(UserId, "generic-library"));
-
-        // I added this twice as some users were having issues where their new library wasn't added to the side nav.
-        // I wasn't able to reproduce but could validate it didn't happen with this extra commit. (https://github.com/Kareadita/Kavita/issues/4248)
-        if (unitOfWork.HasChanges())
-        {
-            await unitOfWork.CommitAsync(ct);
-        }
 
         if (library.FolderWatchMode != FolderWatchMode.Off)
         {
@@ -162,9 +147,8 @@ public class LibraryController(
     /// <returns></returns>
     [HttpGet("list")]
     [Authorize(Policy = PolicyGroups.AdminPolicy)]
-    public ActionResult<IEnumerable<DirectoryDto>> GetDirectories(string? path)
+    public async Task<ActionResult<IEnumerable<DirectoryDto>>> GetDirectories(string? path)
     {
-        var ct = HttpContext.RequestAborted;
         if (string.IsNullOrEmpty(path))
         {
             return Ok(Directory.GetLogicalDrives().Select(d => new DirectoryDto()
@@ -176,27 +160,74 @@ public class LibraryController(
 
         if (path.Contains("..")) return BadRequest();
 
-        if (!Directory.Exists(path)) return Ok(directoryService.ListDirectory(Path.GetDirectoryName(path)!));
+        try
+        {
+            if (!Directory.Exists(path)) return Ok(directoryService.ListDirectory(Path.GetDirectoryName(path)!).ToList());
 
-        return Ok(directoryService.ListDirectory(path));
+            return Ok(directoryService.ListDirectory(path).ToList());
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return BadRequest(await localizationService.TranslateAsync(UserId, "folder-unreadable"));
+        }
     }
 
     /// <summary>
-    /// For each root, checks if there are any supported files at root to warn the user during library creation about an invalid setup
+    /// For each root, what the server sees there: missing, unreadable, empty, files at the root, and files per type,
+    /// so the admin can be warned before saving a library that would scan nothing
     /// </summary>
-    /// <returns></returns>
-    [HttpPost("has-files-at-root")]
+    /// <remarks>This is built just for the Kavita UI</remarks>
+    [HttpPost("check-folders")]
     [Authorize(Policy = PolicyGroups.AdminPolicy)]
-    public ActionResult<IList<string>> AnyFilesAtRoot(CheckForFilesInFolderRootsDto dto)
+    public ActionResult<IList<FolderCheckDto>> CheckFolders(CheckFoldersDto dto)
+    {
+        // Only a whole ".." segment climbs out; a series folder can be named "Re..Zero"
+        if (dto.Roots.Any(r => r.Split('/', '\\').Contains(".."))) return BadRequest();
+
+        var ct = HttpContext.RequestAborted;
+        return Ok(dto.Roots.Select(root => directoryService.CheckFolder(root, dto.ExcludePatterns, dto.LibraryType, ct)).ToList());
+    }
+
+    /// <summary>
+    /// Whether the user can see any series. When they can't and are an admin, also each library's last scan outcome,
+    /// with folder checks for libraries that scanned fine but found nothing
+    /// </summary>
+    /// <remarks>This is built just for the Kavita UI</remarks>
+    [HttpGet("empty-state")]
+    public async Task<ActionResult<LibraryEmptyStateDto>> GetEmptyState()
     {
         var ct = HttpContext.RequestAborted;
-        var foldersWithFilesAtRoot = dto.Roots
-            .Where(root => directoryService
-                .GetFilesWithCertainExtensions(root, Parser.SupportedExtensions, SearchOption.TopDirectoryOnly)
-                .Any())
-            .ToList();
+        if (await unitOfWork.SeriesRepository.HasAnySeriesForUserAsync(UserId, ct))
+        {
+            return Ok(new LibraryEmptyStateDto { HasSeries = true });
+        }
 
-        return Ok(foldersWithFilesAtRoot);
+        if (!User.IsInRole(PolicyConstants.AdminRole)) return Ok(new LibraryEmptyStateDto());
+
+        var libraries = await unitOfWork.LibraryRepository.GetLibrariesAsync(
+            LibraryIncludes.Folders | LibraryIncludes.ExcludePatterns | LibraryIncludes.FileTypes, track: false, ct: ct);
+        var scanJobs = ScanJobQueue.Read().Jobs;
+
+        return Ok(new LibraryEmptyStateDto
+        {
+            Libraries = libraries
+                .OrderBy(l => l.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(l => new LibraryEmptyStateDto.EmptyLibraryDto(l.Id, l.Name, l.ScanInfo.LastOutcome,
+                    l.LibraryFileTypes.Select(t => t.FileTypeGroup).ToList(),
+                    l.ScanInfo.LastOutcome == ScanOutcome.CompletedEmpty
+                        ? CheckLibraryFolders(l, ct)
+                        : [],
+                    scanJobs.HasLibraryScan(l.Id)))
+                .ToList(),
+        });
+    }
+
+    private List<FolderCheckDto> CheckLibraryFolders(Library library, CancellationToken ct)
+    {
+        var excludePatterns = library.LibraryExcludePatterns.Select(p => p.Pattern).ToList();
+        return library.Folders
+            .Select(f => directoryService.CheckFolder(f.Path, excludePatterns, library.Type, ct))
+            .ToList();
     }
 
     /// <summary>
@@ -560,8 +591,7 @@ public class LibraryController(
 
     private async Task<bool> DeleteLibrary(int libraryId, int userId, CancellationToken ct = default)
     {
-        var series = await unitOfWork.SeriesRepository.GetSeriesForLibraryIdAsync(libraryId, ct: ct);
-        var seriesIds = series.Select(x => x.Id).ToArray();
+        var seriesIds = await unitOfWork.SeriesRepository.GetSeriesIdsForLibraryIdAsync(libraryId, ct);
         var chapterIds =
             await unitOfWork.SeriesRepository.GetChapterIdsForSeriesAsync(seriesIds, ct);
 
@@ -578,16 +608,6 @@ public class LibraryController(
             {
                 throw new KavitaException(await localizationService.TranslateAsync(userId, "library-doesnt-exist"));
             }
-
-
-            // Due to a bad schema that I can't figure out how to fix, we need to erase all RelatedSeries before we delete the library
-            // Aka SeriesRelation has an invalid foreign key
-            foreach (var s in await unitOfWork.SeriesRepository.GetSeriesForLibraryIdAsync(library.Id, SeriesIncludes.Related, ct))
-            {
-                s.Relations = new List<SeriesRelation>();
-                unitOfWork.SeriesRepository.Update(s);
-            }
-            await unitOfWork.CommitAsync(ct);
 
             unitOfWork.LibraryRepository.Delete(library);
 

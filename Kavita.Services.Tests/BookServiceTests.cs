@@ -135,6 +135,17 @@ public class BookServiceTests
     }
 
     [Fact]
+    public void ShouldHaveComicInfo_WithEachCollectionCommaSeparated()
+    {
+        var testDirectory = Path.Join(Directory.GetCurrentDirectory(), "../../../Test Data/BookService");
+        var archive = Path.Join(testDirectory, "Two Collections.epub");
+
+        var comicInfo = _bookService.GetComicInfo(archive, out _);
+        Assert.NotNull(comicInfo);
+        Assert.Equal("Star Wars Legends,New Jedi Order", comicInfo.SeriesGroup);
+    }
+
+    [Fact]
     public void ShouldParseAsVolumeGroup_WithoutSeriesIndex()
     {
         var testDirectory = Path.Join(Directory.GetCurrentDirectory(), "../../../Test Data/BookService");
@@ -272,6 +283,15 @@ public class BookServiceTests
 
         Assert.True(result.IsSuccess);
         Assert.Equal("image/png", result.ContentType);
+    }
+
+    [Theory]
+    [InlineData("images/V02%20TBC.jpg", "images%2FV02%20TBC.jpg")]
+    [InlineData("images/V02 TBC.jpg", "images%2FV02%20TBC.jpg")]
+    [InlineData("images/100% cover.jpg", "images%2F100%25%20cover.jpg")]
+    public void EncodeResourcePath_EncodesPathExactlyOnce(string resourcePath, string expected)
+    {
+        Assert.Equal(expected, BookService.EncodeResourcePath(resourcePath));
     }
 
     [Fact]

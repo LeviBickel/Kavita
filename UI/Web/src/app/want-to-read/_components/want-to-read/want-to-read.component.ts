@@ -11,7 +11,7 @@ import {
   OnInit,
   viewChild
 } from '@angular/core';
-import {ActivatedRoute, Router} from '@angular/router';
+import {ActivatedRoute} from '@angular/router';
 import {debounceTime} from 'rxjs';
 import {takeUntilDestroyed} from "@angular/core/rxjs-interop";
 import {SeriesCardComponent} from '../../../cards/series-card/series-card.component';
@@ -35,7 +35,6 @@ import {ImageService} from "../../../_services/image.service";
 import {SeriesService} from "../../../_services/series.service";
 import {EVENTS, MessageHubService} from "../../../_services/message-hub.service";
 import {FilterUtilitiesService} from "../../../shared/_services/filter-utilities.service";
-import {UtilityService} from "../../../shared/_services/utility.service";
 import {ScrollService} from "../../../_services/scroll.service";
 import {Pagination} from "../../../_models/pagination";
 import {FilterEvent, SeriesSortField} from "../../../_models/metadata/series-filter";
@@ -52,13 +51,11 @@ import {Series} from "../../../_models/series";
 })
 export class WantToReadComponent implements OnInit, AfterContentChecked {
   protected imageService = inject(ImageService);
-  private router = inject(Router);
   private route = inject(ActivatedRoute);
   private seriesService = inject(SeriesService);
   protected bulkSelectionService = inject(BulkSelectionService);
   private messageHub = inject(MessageHubService);
   private filterUtilityService = inject(FilterUtilitiesService);
-  private utilityService = inject(UtilityService);
   private document = inject<Document>(DOCUMENT);
   private readonly cdRef = inject(ChangeDetectorRef);
   private scrollService = inject(ScrollService);
@@ -100,8 +97,6 @@ export class WantToReadComponent implements OnInit, AfterContentChecked {
   }
 
   constructor() {
-      this.router.routeReuseStrategy.shouldReuseRoute = () => false;
-
       this.bulkSelectionService.registerDataSource('series', () => this.series);
       this.bulkSelectionService.registerPostAction((result: ActionResult<Series>) => {
         this.loadPage();
@@ -130,7 +125,7 @@ export class WantToReadComponent implements OnInit, AfterContentChecked {
       this.hubService.messages$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((event) => {
         if (event.event === EVENTS.SeriesRemoved) {
           const seriesRemoved = event.payload as SeriesRemovedEvent;
-          if (!this.utilityService.deepEqual(this.filter, this.filterActiveCheck)) {
+          if (this.filterUtilityService.isFilterActive(this.filter, this.filterActiveCheck)) {
             this.loadPage();
             return;
           }
@@ -164,7 +159,7 @@ export class WantToReadComponent implements OnInit, AfterContentChecked {
   }
 
   loadPage() {
-    this.filterActive = !this.utilityService.deepEqual(this.filter, this.filterActiveCheck);
+    this.filterActive = this.filterUtilityService.isFilterActive(this.filter, this.filterActiveCheck);
     this.isLoading = true;
     this.cdRef.markForCheck();
 

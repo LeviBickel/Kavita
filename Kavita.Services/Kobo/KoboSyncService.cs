@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.IO.Abstractions;
 using System.Linq;
 using System.Net.Http;
@@ -15,12 +16,15 @@ using HtmlAgilityPack;
 using Kavita.API.Database;
 using Kavita.API.Repositories;
 using Kavita.API.Services;
+using Kavita.API.Services.Kobo;
 using Kavita.API.Services.Reading;
 using Kavita.API.Store;
 using Kavita.Common;
 using Kavita.Common.Extensions;
+using Kavita.Common.Helpers;
 using Kavita.Database.Extensions;
 using Kavita.Models.Constants;
+using Kavita.Models.DTOs;
 using Kavita.Models.DTOs.Kobo;
 using Kavita.Models.DTOs.Progress;
 using Kavita.Models.DTOs.Reader;
@@ -30,9 +34,12 @@ using Kavita.Models.Entities.Kobo;
 using Kavita.Models.Entities.Progress;
 using Kavita.Models.Entities.User;
 using Kavita.Models.Extensions;
+using Kavita.Models.Images;
 using Kavita.Services.Extensions;
 using Kavita.Services.Helpers;
 using Kavita.Services.Helpers.Kobo;
+using Kavita.Services.Images.ImageSteps;
+using Kavita.Services.Scanner;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -62,9 +69,13 @@ public class KoboSyncService(
     IHttpClientFactory httpClientFactory,
     IKepubifyConverterService kepubifyConverterService,
     IFileSystem fileSystem,
-    ILocalizationService localizationService
+    ILocalizationService localizationService,
+    IDirectoryService directoryService,
+    IImagePipeline imagePipeline,
+    IEntityNamingService entityNamingService
     ): IKoboSyncService
 {
+    public const string OnDeckId = "col:on-deck";
     private static readonly TimeSpan ProgressConversionWait = TimeSpan.FromSeconds(30);
 
     #region Sync
@@ -76,32 +87,51 @@ public class KoboSyncService(
 
         var syncResults = new List<KoboSyncItem>();
         var remaining = syncPreferences.SyncItemLimit;
+        var syncStartUtc = DateTime.UtcNow;
 
         var ageRestriction = await unitOfWork.DataContext.AppUser.GetUserAgeRestriction(userId, cancellationToken);
 
         var (chapterChanges, chaptersExhausted) = await AccumulateChapterChanges(userId, syncPreferences, syncPoint, remaining, ageRestriction, cancellationToken);
         remaining -= chapterChanges.Count;
+        if (chaptersExhausted)
+        {
+            syncPoint.ChapterIndex = 0;
+            syncPoint.ChapterSyncTime = syncStartUtc;
+        }
 
         var (progressChanges, progressExhausted) = await AccumulateProgressChanges(userId, syncPreferences, syncPoint, remaining, ageRestriction, cancellationToken);
         remaining -= progressChanges.Count;
+        if (progressExhausted)
+        {
+            syncPoint.ProgressSyncedUntilIndex = 0;
+            syncPoint.ProgressSyncTime = syncStartUtc;
+        }
 
         var (collectionChanges, collectionsExhausted) = await AccumulateCollectionsChanges(userId, syncPreferences, syncPoint, remaining, ageRestriction, cancellationToken);
         remaining -= collectionChanges.Count;
+        if (collectionsExhausted)
+        {
+            syncPoint.CollectionsSyncedUntilIndex = 0;
+            syncPoint.CollectionsSyncTime = syncStartUtc;
+        }
 
         var (readingListsChanges, readingListsExhausted) = await AccumulateReadingListChanges(userId, syncPreferences, syncPoint, remaining, ageRestriction, cancellationToken);
+        remaining -= readingListsChanges.Count;
+        if (readingListsExhausted)
+        {
+            syncPoint.ReadingListsSyncedUntilIndex = 0;
+            syncPoint.ReadingListsSyncTime = syncStartUtc;
+        }
+
+        var (onDeckTagChanges, onDeckTagExhausted) = await AccumulateOnDeckCollectionChanges(userId, syncPreferences, syncPoint, remaining, ageRestriction, cancellationToken);
 
         syncResults.AddRange(chapterChanges);
         syncResults.AddRange(progressChanges);
         syncResults.AddRange(collectionChanges);
         syncResults.AddRange(readingListsChanges);
+        syncResults.AddRange(onDeckTagChanges);
 
-        var localChangesExhausted = chaptersExhausted && progressExhausted && collectionsExhausted && readingListsExhausted;
-
-        // All exhausted = sync done
-        if (localChangesExhausted)
-        {
-            syncPoint.Reset();
-        }
+        var localChangesExhausted = chaptersExhausted && progressExhausted && collectionsExhausted && readingListsExhausted && onDeckTagExhausted;
 
         if (unitOfWork.HasChanges())
         {
@@ -126,9 +156,10 @@ public class KoboSyncService(
 
         var alreadySeenChapters = syncPoint.ChapterIds.ToHashSet();
 
-        var eligible = await KoboEligibleChapters(userId, ageRestriction, syncPreferences, syncPoint)
-            .Select(c => new { c.Id, c.LastModifiedUtc }) // Reduce memory
-            .ToDictionaryAsync(c => c.Id, c => c.LastModifiedUtc, cancellationToken);
+        var eligibleChapters = await KoboEligibleChapters(userId, ageRestriction, syncPreferences, syncPoint)
+            .Select(c => new { c.Id, c.LastModifiedUtc, c.Volume.SeriesId })
+            .ToListAsync(cancellationToken);
+        var eligible = eligibleChapters.ToDictionary(c => c.Id, c => c.LastModifiedUtc);
 
         var changes = new List<KoboSyncItem>();
 
@@ -136,14 +167,26 @@ public class KoboSyncService(
         var deletedBatch = deletedIds.Take(limit).ToList();
 
         changes.AddRange(deletedBatch.Select(BuildDeletedItem));
-        deletedBatch.ForEach(id => syncPoint.ChapterIds.Remove(id));
+        deletedBatch.ForEach(id =>
+        {
+            syncPoint.ChapterIds.Remove(id);
+            syncPoint.ChapterPositions.Remove(id);
+        });
 
-        var pendingIds = eligible
-            .Where(kv => !alreadySeenChapters.Contains(kv.Key) || kv.Value > syncPoint.ChapterSyncTime)
-            .OrderBy(kv => kv.Value)
-            .ThenBy(kv => kv.Key)
+        var changedChapters = eligibleChapters
+            .Where(c => !alreadySeenChapters.Contains(c.Id) || c.LastModifiedUtc > syncPoint.ChapterSyncTime)
+            .ToList();
+        var changedIds = changedChapters.Select(c => c.Id).ToList();
+        var changedSeriesIds = changedChapters.Select(c => c.SeriesId).Distinct().ToList();
+
+        // Series re-order needs to update all chapters position
+        var positionChangedIds = await GetPositionChangedChapterIds(syncPoint, changedSeriesIds, eligible, cancellationToken);
+
+        var pendingIds = changedIds
+            .Union(positionChangedIds)
+            .OrderBy(id => eligible[id])
+            .ThenBy(id => id)
             .Skip(syncPoint.ChapterIndex)
-            .Select(kv => kv.Key)
             .ToList();
 
         if (changes.Count >= limit)
@@ -165,37 +208,79 @@ public class KoboSyncService(
         if (chapters.Count == 0)
         {
             syncPoint.ChapterIds = [.. eligible.Keys];
+            syncPoint.ChapterPositions = syncPoint.ChapterPositions
+                .Where(kv => eligible.ContainsKey(kv.Key))
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
 
             logger.LogTrace("No book changes since {BooksSyncTime}", syncPoint.ChapterSyncTime);
             return new SyncAccumulationResult(changes, true);
         }
 
         syncPoint.ChapterIndex += chapters.Count;
-        logger.LogTrace("Adding {Count} book changes.", chapters.Count);
+        logger.LogTrace("Adding {Count} book changes", chapters.Count);
+
+        var sentPositions = await unitOfWork.DataContext.Chapter.GetSeriesPositionsAsync(idsToFetch, cancellationToken);
+        foreach (var (chapterId, position) in sentPositions)
+        {
+            syncPoint.ChapterPositions[chapterId] = position;
+        }
 
         var metadata = await BuildBookMetadata(chapters.Select(s => s.Chapter.Id), cancellationToken);
 
         foreach (var sync in chapters)
         {
-            var entitlement = new KoboBookEntitlementContainerDto
+            if (!metadata.TryGetValue(sync.Chapter.Id, out var bookMetadata))
             {
-                BookEntitlement = new KoboBookEntitlementDto(sync.Chapter),
-                BookMetadata = metadata[sync.Chapter.Id],
-                ReadingState = await BuildKoboReadingStateDto(sync.Chapter, sync.ReadingProgress),
-            };
+                logger.LogWarning("Kobo sync left out chapter {ChapterId}: no book metadata could be built for it", sync.Chapter.Id);
+                continue;
+            }
 
-            changes.Add(sync.Chapter.CreatedUtc > syncPoint.ChapterSyncTime || !alreadySeenChapters.Contains(sync.Chapter.Id)
-                ? new KoboSyncItem { NewEntitlement = entitlement }
-                : new KoboSyncItem { ChangedEntitlement = entitlement });
+            try
+            {
+                var entitlement = new KoboBookEntitlementContainerDto
+                {
+                    BookEntitlement = new KoboBookEntitlementDto(sync.Chapter),
+                    BookMetadata = bookMetadata,
+                    ReadingState = await BuildKoboReadingStateDto(sync.Chapter, sync.ReadingProgress),
+                };
+
+                changes.Add(sync.Chapter.CreatedUtc > syncPoint.ChapterSyncTime || !alreadySeenChapters.Contains(sync.Chapter.Id)
+                    ? new KoboSyncItem { NewEntitlement = entitlement }
+                    : new KoboSyncItem { ChangedEntitlement = entitlement });
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Kobo sync left out chapter {ChapterId}, it could not be built", sync.Chapter.Id);
+            }
         }
 
         var exhausted = pendingIds.Count == idsToFetch.Count;
         if (exhausted)
         {
             syncPoint.ChapterIds = [.. eligible.Keys];
+            syncPoint.ChapterPositions = syncPoint.ChapterPositions
+                .Where(kv => eligible.ContainsKey(kv.Key))
+                .ToDictionary(kv => kv.Key, kv => kv.Value);
         }
 
         return new SyncAccumulationResult(changes, exhausted);
+    }
+
+    private async Task<List<int>> GetPositionChangedChapterIds(KoboSyncPoint syncPoint, List<int> seriesIds,
+        Dictionary<int, DateTime> eligible, CancellationToken cancellationToken)
+    {
+        if (seriesIds.Count == 0) return [];
+
+        // A reorder may change the position of every chapter in the series, so load all positions
+        var positions = await unitOfWork.DataContext.Chapter
+            .GetSeriesChapterPositionsAsync(seriesIds, cancellationToken);
+
+        // A reading list or collection can sync only part of a series
+        return positions
+            .Where(kv => eligible.ContainsKey(kv.Key))
+            .Where(kv => !syncPoint.ChapterPositions.TryGetValue(kv.Key, out var recorded) || recorded != kv.Value)
+            .Select(kv => kv.Key)
+            .ToList();
     }
 
     private static KoboSyncItem BuildDeletedItem(int id) => new()
@@ -244,10 +329,17 @@ public class KoboSyncService(
         List<KoboSyncItem> changes = [];
         foreach (var sync in progressToSync)
         {
-            changes.Add(new KoboSyncItem { ChangedReadingState = new KoboWrappedReadingStateDto
+            try
             {
-                ReadingState = await BuildKoboReadingStateDto(sync.Chapter,  sync.ReadingProgress),
-            }});
+                changes.Add(new KoboSyncItem { ChangedReadingState = new KoboWrappedReadingStateDto
+                {
+                    ReadingState = await BuildKoboReadingStateDto(sync.Chapter,  sync.ReadingProgress),
+                }});
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Kobo sync left out the reading progress of chapter {ChapterId}, it could not be built", sync.Chapter.Id);
+            }
         }
 
         return new SyncAccumulationResult(changes, progressToSync.Count < limit);
@@ -339,12 +431,13 @@ public class KoboSyncService(
         var seriesIds = collections
             .SelectMany(col => col.Items)
             .Select(s => s.Id)
-            .Distinct();
+            .Distinct()
+            .ToList();
 
         var chapters = await unitOfWork.DataContext.Chapter
             .RestrictAgainstAgeRestriction(ageRestriction)
             .RestrictByLibrary(unitOfWork.DataContext.Library.GetUserLibraries(userId))
-            .Where(c => seriesIds.Contains(c.Volume.SeriesId))
+            .Where(c => EF.Parameter(seriesIds).Contains(c.Volume.SeriesId))
             .GroupBy(c => c.Volume.SeriesId)
             .ToDictionaryAsync(
                 g => g.Key,
@@ -457,6 +550,14 @@ public class KoboSyncService(
         syncPoint.ReadingListsSyncedUntilIndex += readingLists.Count;
         logger.LogTrace("Adding {Count} reading list changes", readingLists.Count);
 
+        var listChapterIds = readingLists.SelectMany(rl => rl.Items).Select(item => item.ChapterId).Distinct().ToList();
+        var visibleChapterIds = (await unitOfWork.DataContext.Chapter
+            .RestrictAgainstAgeRestriction(ageRestriction)
+            .RestrictByLibrary(unitOfWork.DataContext.Library.GetUserLibraries(userId))
+            .Where(c => EF.Parameter(listChapterIds).Contains(c.Id))
+            .Select(c => c.Id)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
         foreach (var readingList in readingLists)
         {
             var tag = new KoboWrappedTagDto
@@ -467,7 +568,7 @@ public class KoboSyncService(
                     Created = readingList.CreatedUtc,
                     LastModified = readingList.LastModifiedUtc,
                     Name = readingList.Title,
-                    Items = readingList.Items.Select(item => new KoboTagItemDto
+                    Items = readingList.Items.Where(item => visibleChapterIds.Contains(item.ChapterId)).Select(item => new KoboTagItemDto
                     {
                         RevisionId = item.ChapterId.ToString(),
                     }).ToList(),
@@ -489,14 +590,110 @@ public class KoboSyncService(
         return new SyncAccumulationResult(changes, exhausted);
     }
 
-    private IQueryable<Chapter> KoboEligibleChapters(int userId,
-        AgeRestriction ageRestriction, AppUserKoboSyncPreferences syncPreferences, KoboSyncPoint syncPoint)
+    private async Task<SyncAccumulationResult> AccumulateOnDeckCollectionChanges(int userId,
+        AppUserKoboSyncPreferences syncPreferences,
+        KoboSyncPoint syncPoint,
+        int limit,
+        AgeRestriction ageRestriction,
+        CancellationToken cancellationToken)
     {
+        var changes = new List<KoboSyncItem>();
+
+        if (!syncPreferences.CreateOnDeckCollection)
+        {
+            if (syncPoint.OnDeckIds.Count > 0)
+            {
+                if (limit <= 0) return new SyncAccumulationResult([], false);
+
+                syncPoint.OnDeckIds.Clear();
+                changes.Add(new KoboSyncItem
+                {
+                    DeletedTag = new KoboWrappedTagDto {Tag = new KoboTagDto { Id = OnDeckId, }}
+                });
+            }
+
+            return new SyncAccumulationResult(changes, true);
+        }
+
+        var onDeckSeries = await unitOfWork.SeriesRepository
+            .GetOnDeckAsync(userId, 0, UserParams.Infinite, cancellationToken);
+
+        var seriesIds = onDeckSeries.Select(series => series.Id).ToList();
+
+       var chapters = (seriesIds.Count > 0
+            ? await KoboEligibleChapters(userId, ageRestriction, syncPreferences, syncPoint)
+                .Where(c => EF.Parameter(seriesIds).Contains(c.Volume.SeriesId))
+                .ApplyDefaultChapterOrdering()
+                .LeftJoin(unitOfWork.DataContext.AppUserProgresses
+                        .Where(p => p.AppUserId == userId),
+                    c => c.Id, p => p.ChapterId,
+                    (c, p) => new
+                    {
+                        c.Id, c.Volume.SeriesId, c.CreatedUtc, c.LastModifiedUtc, c.Pages,
+                        PagesRead = p == null ? 0 : p.PagesRead,
+                    })
+                .ToListAsync(cancellationToken)
+            : []).GroupBy(c => c.SeriesId)
+           // Return first not fully read chapter
+            .Select(g => g.FirstOrDefault(x => x.PagesRead < x.Pages) ?? g.First())
+            .ToList();
+
+        if (onDeckSeries.Count == 0 || chapters.Count == 0)
+        {
+            if (syncPoint.OnDeckIds.Count > 0)
+            {
+                if (limit <= 0) return new SyncAccumulationResult([], false);
+
+                changes.Add(new KoboSyncItem
+                {
+                    DeletedTag = new KoboWrappedTagDto {Tag = new KoboTagDto { Id = OnDeckId, }}
+                });
+            }
+
+            syncPoint.OnDeckIds.Clear();
+            return new SyncAccumulationResult(changes, true);
+        }
+
+        if (syncPoint.OnDeckIds.ToHashSet().SetEquals(chapters.Select(c => c.Id)))
+        {
+            return new SyncAccumulationResult(changes, true);
+        }
+
+        if (limit <= 0) return new SyncAccumulationResult([], false);
+
+        var tag = new KoboWrappedTagDto
+        {
+            Tag = new KoboTagDto
+            {
+                Id = OnDeckId,
+                Created = chapters.Min(c => c.CreatedUtc),
+                LastModified = chapters.Max(c => c.LastModifiedUtc),
+                Name = await localizationService.TranslateAsync(userId, "kobo-sync-on-deck-tag"),
+                Items = chapters.Select(item => new KoboTagItemDto
+                {
+                    RevisionId = item.Id.ToString(),
+                }).ToList(),
+            },
+        };
+
+        changes.Add(syncPoint.OnDeckIds.Count == 0
+            ? new KoboSyncItem { NewTag = tag }
+            : new KoboSyncItem { ChangedTag = tag });
+
+        syncPoint.OnDeckIds = chapters.Select(c => c.Id).ToList();
+
+        return new SyncAccumulationResult(changes, true);
+    }
+
+    private IQueryable<Chapter> KoboEligibleChapters(int userId, AgeRestriction ageRestriction, AppUserKoboSyncPreferences syncPreferences, KoboSyncPoint syncPoint)
+    {
+        var removedChapterIds = syncPoint.RemovedChapterIds.Select(rc => rc.ChapterId).ToList();
+
         return unitOfWork.DataContext.Chapter
             .RestrictByLibrary(unitOfWork.DataContext.Library.GetUserLibraries(userId))
             .RestrictAgainstAgeRestriction(ageRestriction)
             .FilterByKoboSyncSettings(syncPreferences, userId)
-            .Where(c => !syncPoint.RemovedChapterIds.Select(rc => rc.ChapterId).Contains(c.Id))
+            .Where(c => !EF.Parameter(removedChapterIds).Contains(c.Id))
             .Includes(ChapterIncludes.Files);
     }
 
@@ -526,9 +723,15 @@ public class KoboSyncService(
             .ProjectTo<KoboBookMetadataDto>(mapper.ConfigurationProvider)
             .ToListAsync(cancellationToken);
 
+        var deviceId = request.Headers[KoboHeaders.KoboDeviceId].FirstOrDefault();
+        var deviceQuery = string.IsNullOrEmpty(deviceId) ? string.Empty : $"&{KoboHeaders.KoboDeviceIdQuery}={Uri.EscapeDataString(deviceId)}";
+
+        await ApplyTitlesAndSeriesOrderingAsync(metadata, cancellationToken);
+
         return metadata.ToDictionary(m => m.Id, m =>
         {
-            var canKepubify = m.FileCount == 1 && kepubifyConverterService.KepubifySupported;
+            var isEpub = m.Format == MangaFormat.Epub;
+            var canKepubify = !isEpub || (m.FileCount == 1 && kepubifyConverterService.KepubifySupported);
 
             return m with
             {
@@ -536,14 +739,154 @@ public class KoboSyncService(
                 [
                     new KoboDownloadUrlDto
                     {
-                        Format = canKepubify ? KoboFormat.Kepub : KoboFormat.Epub3,
-                        Size = m.FileSize,
-                        Url = $"{instanceUrl}kobo/{authKey}/v1/library/{m.WorkId}/file/epub?convert={canKepubify}"
+                        Format = m.Format.GetKoboFormat(canKepubify),
+                        Size = m.FileSize,  // This isn't actually valid because we transform the source, gives an estimation
+                        Url = $"{instanceUrl}kobo/{authKey}/v1/library/{m.WorkId}/file/epub?convert={canKepubify}{deviceQuery}"
                     }
                 ],
             };
         });
     }
+
+    public async Task<KoboBookDetailsDto?> GetKoboBookDetailsAsync(int chapterId, CancellationToken cancellationToken)
+    {
+        var metadata = await BuildBookMetadata([chapterId], cancellationToken);
+        return metadata.TryGetValue(chapterId, out var book) ? mapper.Map<KoboBookDetailsDto>(book) : null;
+    }
+
+    public async Task<KoboRecommendationResponseDto> GetKoboRecommendationsAsync(int userId, int chapterId,
+        CancellationToken cancellationToken)
+    {
+        var recommendations = await unitOfWork.ChapterRepository.GetKoboRecommendationAsync(userId, chapterId, cancellationToken);
+        if (recommendations.Items.Count == 0) return recommendations;
+
+        var chapterIds = recommendations.Items.Select(i => int.Parse(i.Book.Id)).ToList();
+        var naming = await LoadChapterNamingAsync(userId, chapterIds, cancellationToken);
+        foreach (var item in recommendations.Items)
+        {
+            if (naming.TryGetValue(int.Parse(item.Book.Id), out var chapter))
+            {
+                item.Book.Title = chapter.StandaloneTitle;
+            }
+        }
+
+        return recommendations;
+    }
+
+    private async Task ApplyTitlesAndSeriesOrderingAsync(List<KoboBookMetadataDto> metadata, CancellationToken cancellationToken)
+    {
+        if (metadata.Count == 0) return;
+
+        var chapterIds = metadata.Select(m => m.Id).ToList();
+        var naming = await LoadChapterNamingAsync(userContext.GetUserIdOrThrow(), chapterIds, cancellationToken);
+        if (naming.Count == 0) return;
+
+        var seriesIds = naming.Values.Select(n => n.SeriesId).Distinct().ToList();
+        var chapterPositions = await unitOfWork.DataContext.Chapter
+            .GetSeriesPositionsAsync(chapterIds, cancellationToken);
+
+        var seriesChapterCounts = await unitOfWork.DataContext.Chapter
+            .Where(c => seriesIds.Contains(c.Volume.SeriesId))
+            .GroupBy(c => c.Volume.SeriesId)
+            .ToDictionaryAsync(g => g.Key, g => g.Count(), cancellationToken);
+
+        foreach (var book in metadata)
+        {
+            if (!naming.TryGetValue(book.Id, out var chapter)) continue;
+
+            try
+            {
+                ApplyTitleAndSeriesOrdering(book, chapter, seriesChapterCounts, chapterPositions);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Kobo book {ChapterId} keeps its stored title, its display name could not be built", book.Id);
+            }
+        }
+    }
+
+    private static void ApplyTitleAndSeriesOrdering(KoboBookMetadataDto book, ChapterNaming chapter,
+        Dictionary<int, int> seriesChapterCounts, Dictionary<int, int> chapterPositions)
+    {
+        book.Title = chapter.StandaloneTitle;
+
+        // Null out series for single books
+        if (book.LibraryType is LibraryType.Book or LibraryType.LightNovel
+            && seriesChapterCounts.TryGetValue(chapter.SeriesId, out var seriesChapterCount)
+            && seriesChapterCount == 1
+            && chapter.Chapter.IsSpecial)
+        {
+            book.Series = null;
+            return;
+        }
+
+        if (book.Series is null || !chapterPositions.TryGetValue(book.Id, out var position)) return;
+
+        var chapterTitle = chapter.Naming.BuildShortChapterTitle(chapter.Volume, chapter.Chapter);
+        book.Series.Number = string.IsNullOrEmpty(chapterTitle) ? chapter.Naming.FormatChapterTitle(chapter.Chapter) : chapterTitle;
+        book.Series.NumberFloat = position;
+    }
+
+    /// <summary>
+    /// The volume, chapter and naming context each chapter needs for its display names, loaded in one pass
+    /// </summary>
+    private async Task<Dictionary<int, ChapterNaming>> LoadChapterNamingAsync(int userId, List<int> chapterIds,
+        CancellationToken cancellationToken)
+    {
+        var chapters = await unitOfWork.DataContext.Chapter
+            .Where(c => chapterIds.Contains(c.Id))
+            .Select(c => new
+            {
+                c.Id,
+                c.Volume.SeriesId,
+                c.VolumeId,
+                VolumeName = c.Volume.Name,
+                VolumeMinNumber = c.Volume.MinNumber,
+                LibraryType = c.Volume.Series.Library.Type,
+                c.Range,
+                c.Title,
+                c.TitleName,
+                c.IsSpecial,
+            })
+            .ToListAsync(cancellationToken);
+
+        if (chapters.Count == 0) return [];
+
+        var volumeIds = chapters.Select(c => c.VolumeId).Distinct().ToList();
+        var volumeChapterCounts = await unitOfWork.DataContext.Chapter
+            .Where(c => volumeIds.Contains(c.VolumeId))
+            .GroupBy(c => c.VolumeId)
+            .ToDictionaryAsync(g => g.Key, g => g.Count(), cancellationToken);
+
+        // The naming service reads only these fields and a volume's chapter count
+        var volumes = chapters
+            .GroupBy(c => c.VolumeId)
+            .ToDictionary(g => g.Key, g => new VolumeDto
+            {
+                Id = g.Key,
+                Name = g.First().VolumeName,
+                MinNumber = g.First().VolumeMinNumber,
+                MaxNumber = g.First().VolumeMinNumber,
+                Chapters = [.. Enumerable.Repeat(new ChapterDto(), volumeChapterCounts.GetValueOrDefault(g.Key))],
+            });
+
+        var namingContexts = await LocalizedNamingContext
+            .CreateAsync(entityNamingService, localizationService, userId, chapters.Select(c => c.LibraryType));
+
+        return chapters.ToDictionary(c => c.Id, c => new ChapterNaming(
+            c.SeriesId,
+            volumes[c.VolumeId],
+            new ChapterDto
+            {
+                Id = c.Id,
+                Range = c.Range,
+                Title = c.Title,
+                TitleName = c.TitleName,
+                IsSpecial = c.IsSpecial,
+            },
+            namingContexts[c.LibraryType]));
+    }
+
 
     #endregion
 
@@ -668,6 +1011,7 @@ public class KoboSyncService(
 
         var epubPath = chapter.Files.First().FilePath;
         var kepubPath = kepubifyConverterService.BuildKepubifyPath(chapterId);
+
         if (!fileSystem.File.Exists(kepubPath)
             && !await kepubifyConverterService.ConvertEpubToKepub(epubPath, kepubPath, cancellationToken))
         {
@@ -697,7 +1041,9 @@ public class KoboSyncService(
         foreach (var dto in annotationDtos)
         {
             var span = dto.Location?.Span;
-            if (span is null || string.IsNullOrWhiteSpace(span.ChapterFilename)
+            var cleanedFilePath = KoboPositionHelper.NormalizeEpubPath(span?.ChapterFilename);
+
+            if (span is null || string.IsNullOrWhiteSpace(cleanedFilePath)
                 || string.IsNullOrWhiteSpace(span.StartPath) || string.IsNullOrWhiteSpace(span.EndPath)
                 || string.IsNullOrWhiteSpace(dto.HighlightedText))
             {
@@ -705,26 +1051,26 @@ public class KoboSyncService(
                 continue;
             }
 
-            if (!documentsByFile.TryGetValue(span.ChapterFilename, out var documents))
+            if (!documentsByFile.TryGetValue(cleanedFilePath, out var documents))
             {
-                var (kepubDoc, pageNumber) = await bookService.GetDocumentAsync(kepubPath, span.ChapterFilename, null);
+                var (kepubDoc, pageNumber) = await bookService.GetDocumentAsync(kepubPath, cleanedFilePath, null);
                 if (kepubDoc is null)
                 {
                     logger.LogWarning("Kobo annotation {AnnotationId} references unknown file {File} in chapter {ChapterId}",
-                        dto.Id, span.ChapterFilename, chapterId);
+                        dto.Id, cleanedFilePath.Sanitize(), chapterId);
                     continue;
                 }
 
-                var (readerDoc, _) = await bookService.GetDocumentAsync(epubPath, span.ChapterFilename, pageNumber);
+                var (readerDoc, _) = await bookService.GetDocumentAsync(epubPath, cleanedFilePath, pageNumber);
                 if (readerDoc is null)
                 {
                     logger.LogWarning("Kobo annotation {AnnotationId} could not be matched to {File} in the original epub",
-                        dto.Id, span.ChapterFilename);
+                        dto.Id, cleanedFilePath.Sanitize());
                     continue;
                 }
 
                 documents = (kepubDoc, readerDoc, pageNumber);
-                documentsByFile[span.ChapterFilename] = documents;
+                documentsByFile[cleanedFilePath] = documents;
             }
 
             var startXPath = KoboPositionHelper.Decode(documents.Kepub, documents.Reader, GetKoboSpanId(span.StartPath));
@@ -738,7 +1084,7 @@ public class KoboSyncService(
             var annotation = FindAnnotation(annotations, dto.Id);
 
             var isNew = annotation is null;
-            if (isNew)
+            if (annotation is null)
             {
                 annotation = new AppUserAnnotation
                 {
@@ -757,7 +1103,7 @@ public class KoboSyncService(
             annotation.EndingXPath = endXPath;
             annotation.SelectedText = dto.HighlightedText;
             annotation.HighlightCount = dto.HighlightedText.Length;
-            annotation.SelectedSlotIndex = GetHighlightSlotIndex(highlightSlots, dto.HighlightColor);
+            annotation.SelectedSlotIndex = GetHighlightSlotIndex(dto.HighlightColor);
             annotation.PageNumber = documents.PageNumber;
             annotation.ChapterTitle = GetChapterTitle(toc, documents.PageNumber);
             annotation.Comment = BuildComment(dto.noteText);
@@ -794,22 +1140,20 @@ public class KoboSyncService(
         return spanId.Replace("\\", string.Empty);
     }
 
-    private static int GetHighlightSlotIndex(List<HighlightSlot> highlightSlots, string? koboColor)
+    private static int GetHighlightSlotIndex(string? koboColor)
     {
         if (string.IsNullOrEmpty(koboColor)) return 0;
 
-        // Kobo sends #RRGGBB, tolerate an alpha suffix
-        var color = koboColor.Length == 9 ? koboColor[..7] : koboColor;
-
-        for (var i = 0; i < highlightSlots.Count; i++)
+        // Kobo's colours are fixed. We will just sync to the first 4 slots we have (5th slot will never be used for Kobo
+        // created annotations
+        return koboColor.ToUpperInvariant() switch
         {
-            if (highlightSlots[i].Color.ToHex(false).Equals(color, StringComparison.OrdinalIgnoreCase))
-            {
-                return i;
-            }
-        }
-
-        return 0;
+            "#F6F3B3" => 0, // Yellow
+            "#E8AFCF" => 1, // Pink
+            "#B2E1E8" => 2, // Blue
+            "#C6E09E" => 3, // Green
+            _ => 0
+        };
     }
 
     private static string GetChapterTitle(ICollection<BookChapterItem> toc, int pageNumber)
@@ -1033,7 +1377,7 @@ public class KoboSyncService(
             return;
         }
 
-        var file = readingState.CurrentBookmark.Location?.Source;
+        var file = KoboPositionHelper.NormalizeEpubPath(readingState.CurrentBookmark.Location?.Source);
         // Start of book
         if (string.IsNullOrEmpty(file))
         {
@@ -1045,10 +1389,9 @@ public class KoboSyncService(
 
         if (chapter.Files.First().Format != MangaFormat.Epub)
         {
-            var page = fileSystem.Path.GetFileNameWithoutExtension(file).TrimPrefix("section");
-            if (int.TryParse(page, out var pageNumber))
+            if (KoboEpubHelper.TryGetPage(file, out var page))
             {
-                progress.PageNum = pageNumber - 1; // sections are 1 indexed
+                progress.PageNum = page;
                 progress.BookScrollId = null;
                 progress.KoboSpan = null;
             }
@@ -1077,7 +1420,7 @@ public class KoboSyncService(
         var (kepubDoc, pageNum) = await bookService.GetDocumentAsync(kepubPath, file, null);
         if (kepubDoc == null)
         {
-            logger.LogWarning("Kepub was not available after conversion");
+            logger.LogWarning("Failed to find {File} in kepub", file.Sanitize());
             await SetFallbackProgress();
             return;
         }
@@ -1163,13 +1506,16 @@ public class KoboSyncService(
         }
 
 
-        var currentProgress = (float) Math.Ceiling((progress.PagesRead / (float)chapter.Pages) * 100);
+        // A zero page chapter would give NaN, which System.Text.Json refuses to write
+        var currentProgress = chapter.Pages > 0
+            ? Math.Min(100f, (float) Math.Ceiling((progress.PagesRead / (float)chapter.Pages) * 100))
+            : 0f;
         KoboReadStatus readStatus;
         if (progress.PagesRead == 0)
         {
             readStatus = KoboReadStatus.ReadyToRead;
         }
-        else if (progress.PagesRead == chapter.Pages)
+        else if (progress.PagesRead >= chapter.Pages)
         {
             readStatus = KoboReadStatus.Finished;
         }
@@ -1210,12 +1556,13 @@ public class KoboSyncService(
             return new KoboLocationDto();
         }
 
-        if (chapter.Files.First().Format is MangaFormat.Archive or MangaFormat.Image)
+        if (chapter.Files.First().Format is MangaFormat.Archive or MangaFormat.Image or MangaFormat.Pdf)
         {
             return new KoboLocationDto
             {
-                Value = string.Empty,
-                Source = $"EPUB/section{progress.PagesRead + 1}.html"
+                // Kobo v6 ignores if no KoboSpan is given. This maps to nothing but makes it work!
+                Value = "kobo.1.1",
+                Source = KoboEpubHelper.GetPath(progress.PagesRead)
             };
         }
 
@@ -1289,14 +1636,22 @@ public class KoboSyncService(
             upstreamRequest.Headers.TryAddWithoutValidation(KoboHeaders.KoboSyncToken, syncPoint.KoboStoreSyncToken);
         }
 
+#if DEBUG
+        await logger.LogProxyRequest(upstreamRequest, ct);
+#endif
+
         using var upstreamResponse = await client.SendAsync(upstreamRequest, HttpCompletionOption.ResponseHeadersRead, ct);
+
+#if DEBUG
+        await logger.LogProxyResponse(upstreamResponse, ct);
+#endif
 
         logger.LogTrace("Proxied {Method} {Url} returned {StatusCode} {ContentType}",
             request.Method.Sanitize(), safeTargetUrl, (int) upstreamResponse.StatusCode, upstreamResponse.Content.Headers.ContentType?.MediaType?.Sanitize());
 
         if (!upstreamResponse.IsSuccessStatusCode && !writeResponseOnError)
         {
-            logger.LogWarning("Failed to proxy request to {Url}: {StatusCode} {ReasonPhrase}", safeTargetUrl, upstreamResponse.StatusCode, upstreamResponse.ReasonPhrase);
+            logger.LogWarning("Failed to proxy request to {Method} {Url}: {StatusCode} {ReasonPhrase}", request.Method, safeTargetUrl, upstreamResponse.StatusCode, upstreamResponse.ReasonPhrase);
             return (null, false);
         }
 
@@ -1328,7 +1683,7 @@ public class KoboSyncService(
         {
             if (!upstreamResponse.IsSuccessStatusCode)
             {
-                logger.LogWarning("Failed to proxy request to {Url}: {StatusCode} {ReasonPhrase}", safeTargetUrl, upstreamResponse.StatusCode, upstreamResponse.ReasonPhrase);
+                logger.LogWarning("Failed to proxy request to {Method} {Url}: {StatusCode} {ReasonPhrase}", request.Method, safeTargetUrl, upstreamResponse.StatusCode, upstreamResponse.ReasonPhrase);
             }
 
             response.Headers.XContentTypeOptions = "nosniff";
@@ -1342,4 +1697,68 @@ public class KoboSyncService(
     }
 
     #endregion
+
+    #region Cover
+
+    public async Task<byte[]?> GetBookCoverAsync(int chapterId, string width, string height, string? quality, bool isGreyScale, CancellationToken ct = default)
+    {
+        var coverInfo = await unitOfWork.DataContext.Chapter
+            .Where(c => c.Id == chapterId)
+            .Select(c => new
+            {
+                ChapterCoverImage = c.CoverImageFile!.FileName,
+                VolumeCoverImage = c.Volume.CoverImageFile!.FileName,
+                c.MinNumber
+            })
+            .FirstOrDefaultAsync(ct);
+
+        if (coverInfo is null)
+        {
+            return null;
+        }
+
+        var coverPath = coverInfo.MinNumber.Is(Parser.DefaultChapterNumber)
+            ? coverInfo.VolumeCoverImage
+            : coverInfo.ChapterCoverImage;
+
+        if (string.IsNullOrEmpty(coverPath))
+        {
+            return null;
+        }
+
+        var fullPath = Path.Join(directoryService.CoverImageDirectory, coverPath);
+        if (!fileSystem.File.Exists(fullPath)) return null;
+
+        var render = GetKoboRender(width, height, quality, isGreyScale);
+        return await Task.Run(() => imagePipeline.Render(new ImageSource.FromFile(fullPath), render).Data, ct);
+    }
+
+    internal static ImageRender GetKoboRender(string width, string height, string? quality, bool isGreyScale)
+    {
+        var parsedWidth = ParseDimension(width);
+        var parsedHeight = ParseDimension(height);
+        var q = int.TryParse(quality, out var parsedQ) ? Math.Clamp(parsedQ, 1, 100) : 85;
+
+        List<IImageStep> steps = [new FitWithinStep(parsedWidth, parsedHeight)];
+        if (isGreyScale)
+        {
+            steps.Add(new GreyscaleStep());
+        }
+
+        return new ImageRender(EncodeFormat.JPEG, steps, q);
+    }
+
+    private static int ParseDimension(string? value)
+    {
+        // 1,000,000 leaves a side that did not parse (or is out of range) unbounded, since FitWithinStep never enlarges
+        const int unbounded = 1_000_000;
+        return int.TryParse(value, out var v) && v is > 0 and <= unbounded ? v : unbounded;
+    }
+
+    #endregion
+
+    private sealed record ChapterNaming(int SeriesId, VolumeDto Volume, ChapterDto Chapter, LocalizedNamingContext Naming)
+    {
+        public string StandaloneTitle => Naming.BuildStandaloneTitle(Volume, Chapter);
+    }
 }

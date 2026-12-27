@@ -6,6 +6,7 @@ export enum MessageEventCode {
   ScanReadingFiles = 'scan-reading-files',
   ScanGroupingSeries = 'scan-grouping-series',
   ScanProcessingSeries = 'scan-processing-series',
+  ScanFinishing = 'scan-finishing',
 
   RootFoldersInaccessible = 'root-folders-inaccessible',
   RootFoldersEmpty = 'root-folders-empty',
@@ -17,6 +18,7 @@ export enum MessageEventCode {
   ScanSeriesNotNested = 'scan-series-not-nested',
   ScanSeriesNoFiles = 'scan-series-no-files',
   ScanSeriesFolderMissing = 'scan-series-folder-missing',
+  ScanSeriesFailed = 'scan-series-failed',
   ScanNoWork = 'scan-no-work',
   DbWriteFailed = 'db-write-failed',
   LibraryScanFailed = 'library-scan-failed',

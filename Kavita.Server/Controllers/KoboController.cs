@@ -5,12 +5,18 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using AutoMapper;
+using Hangfire;
 using Kavita.API.Database;
 using Kavita.API.Repositories;
 using Kavita.API.Services;
+using Kavita.API.Services.Kobo;
+using Kavita.API.Services.Plus;
+using Kavita.Common;
 using Kavita.Common.Extensions;
 using Kavita.Models.Builders;
 using Kavita.Models.Constants;
+using Kavita.Models.DTOs;
 using Kavita.Models.DTOs.Kobo;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
@@ -18,15 +24,13 @@ using Kavita.Models.Entities.Kobo;
 using Kavita.Models.Entities.User;
 using Kavita.Server.Attributes;
 using Kavita.Server.Extensions;
+using Kavita.Services;
 using Kavita.Services.Extensions;
 using Kavita.Services.Helpers.Kobo;
-using Kavita.Services.Scanner;
+using Kavita.Services.Kobo;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
-using NetVips;
 
 namespace Kavita.Server.Controllers;
 
@@ -41,13 +45,17 @@ public class KoboController(
     ILogger<KoboController> logger,
     IUnitOfWork unitOfWork,
     IKoboSyncService koboSyncService,
-    IDirectoryService directoryService,
-    IDownloadService downloadService): BaseApiController
+    ILicenseService licenseService,
+    IClientInfoAccessor clientInfoAccessor,
+    IClientDeviceService clientDeviceService,
+    IKoboOptimizationService koboOptimizationService,
+    IRatingService ratingService,
+    IMapper mapper): BaseApiController
 {
 
     private const string KoboImageHost = "https://cdn.kobo.com/book-images/";
 
-    private JsonSerializerOptions JsonSerializerOptions => KoboJsonOptions.JsonSerializerOptions;
+    private static JsonSerializerOptions JsonSerializerOptions => KoboJsonOptions.JsonSerializerOptions;
 
     #region Sync & State
 
@@ -112,6 +120,26 @@ public class KoboController(
         // Delete all other KoboSyncPoints for this device id as they'll not be used anymore
         await unitOfWork.KoboSyncPointRepository.DeleteOthersForDeviceId(syncPoint.Id, deviceId, ct);
         syncPoint.KoboDeviceId = deviceId;
+        syncPoint.ClientDeviceId = clientInfoAccessor.CurrentDeviceId;
+
+        if (syncPoint.ClientDeviceId is { } clientDeviceId)
+        {
+            await clientDeviceService.NameKoboAfterModelAsync(UserId, clientDeviceId, KoboRequest?.DeviceModel, ct);
+        }
+
+        // Ensure a KoboDeviceProfile exists for this device and UserId
+        if (!string.IsNullOrEmpty(deviceId))
+        {
+            var profile = await unitOfWork.KoboDeviceProfileRepository.GetByDeviceId(UserId, deviceId, ct);
+
+            if (profile == null)
+            {
+                var defaults = await unitOfWork.SettingsRepository.GetKoboServerDefaultsAsync(ct);
+                profile = KoboDeviceProfile.Create(KoboRequest!, UserId, mapper.Map<KoboImageStep>(defaults.ImageSteps));
+                unitOfWork.KoboDeviceProfileRepository.Attach(profile);
+                await unitOfWork.CommitAsync(ct);
+            }
+        }
 
         var (kavitaChanges, completedSync) = await koboSyncService.GetChangesSinceAsync(UserId, syncSettings, syncPoint, ct);
 
@@ -231,23 +259,21 @@ public class KoboController(
     /// </summary>
     /// <param name="bookId"></param>
     /// <param name="convert"></param>
+    /// <param name="koboDeviceId">Kobo Device Id is injected by Kavita for Optimizations</param>
     /// <returns></returns>
     [ChapterAccess(chapterIdKey: "bookId")]
     [HttpGet("v1/library/{bookId:int}/file/epub")]
-    public async Task<ActionResult> GetBookFile(int bookId, [FromQuery] bool convert = true)
+    public async Task<ActionResult> GetBookFile(int bookId, [FromQuery] bool convert = true, [FromQuery] string? koboDeviceId = null)
     {
         var ct = HttpContext.RequestAborted;
 
-        var chapter = await unitOfWork.ChapterRepository.GetChapterAsync(bookId, ct: ct);
-        if (chapter is null)
+        if (string.IsNullOrEmpty(koboDeviceId))
         {
-            return NotFound();
+            logger.LogWarning("Chapter {ChapterId} was downloaded from a Kobo link synced before device optimization, so it uses the default device profile. Re-sync the Kobo to fix this. User: {UserName}", bookId, Username);
         }
 
-        var downloadFormat = convert ? DownloadFormat.Kepub : DownloadFormat.Epub;
-        var path = await downloadService.DownloadChapter(UserId, chapter, downloadFormat, ct);
-
-        return PhysicalFile(path, downloadService.GetContentTypeFromFile(path), Path.GetFileName(path), enableRangeProcessing: true);
+        var path = await koboOptimizationService.GetKoboDownloadPathAsync(UserId, bookId, convert, koboDeviceId, ct);
+        return PhysicalFile(path, DownloadService.GetContentTypeFromFile(path), Path.GetFileName(path), enableRangeProcessing: true);
     }
 
     /// <summary>
@@ -282,52 +308,8 @@ public class KoboController(
             return NotFound();
         }
 
-        var coverInfo = await unitOfWork.DataContext.Chapter
-            .Where(c => c.Id == kavitaId)
-            .Select(c => new
-            {
-                ChapterCoverImage = c.CoverImageFile!.FileName,
-                VolumeCoverImage = c.Volume.CoverImageFile!.FileName,
-                c.MinNumber
-            })
-            .FirstOrDefaultAsync(ct);
-
-        if (coverInfo is null)
-        {
-            return NotFound();
-        }
-
-        var coverPath = coverInfo.MinNumber.Is(Parser.DefaultChapterNumber)
-            ? coverInfo.VolumeCoverImage
-            : coverInfo.ChapterCoverImage;
-
-        if (string.IsNullOrEmpty(coverPath))
-        {
-            return NotFound();
-        }
-
-        var fullPath = Path.Join(directoryService.CoverImageDirectory, coverPath);
-        if (!directoryService.FileSystem.File.Exists(fullPath)) return NotFound();
-
-        // BUG: a JPEG cover is returned as is, so the requested size and greyscale are ignored
-        if (string.Equals(Path.GetExtension(fullPath), ".jpg", StringComparison.OrdinalIgnoreCase))
-        {
-            return PhysicalFile(fullPath, "image/jpeg");
-        }
-
-        // TODO: Refactor this method into Service and refactor this into a Steps approach with the Pipeline
-        var q = int.TryParse(quality, out var parsedQ) ? Math.Clamp(parsedQ, 1, 100) : 85;
-
-        var bytes = await Task.Run(() =>
-        {
-            using var img = Image.Thumbnail(fullPath, int.TryParse(width, out var w) ? w : 1000000,
-                height: int.TryParse(height, out var h) ? h : 1000000,
-                size: Enums.Size.Down);
-
-            using var final = isGreyScale ? img.Colourspace(Enums.Interpretation.Bw) : img;
-
-            return final.JpegsaveBuffer(q: q);
-        }, ct);
+        var bytes = await koboSyncService.GetBookCoverAsync(kavitaId, width, height, quality, isGreyScale, ct);
+        if (bytes is null) return NotFound();
 
         return File(bytes, "image/jpeg");
     }
@@ -367,6 +349,80 @@ public class KoboController(
             unitOfWork.KoboSyncPointRepository.Update(syncPoint);
 
             await unitOfWork.CommitAsync(ct);
+        }
+
+        return Ok();
+    }
+
+    /// <summary>
+    /// Dummy implementation of some tags endpoints (may happen when switching kavita servers)
+    ///
+    /// Not intended for use beyond Kobo devices
+    /// </summary>
+    /// <param name="tagId"></param>
+    /// <returns></returns>
+    [HttpPost("v1/library/tags/{tagId}/items/delete")]
+    [HttpDelete("v1/library/tags/{tagId}")]
+    public async Task<ActionResult> DeleteTag(string tagId)
+    {
+        if (!(tagId.StartsWith("rl:") || tagId.StartsWith("col:")))
+        {
+            return await koboSyncService.ProxyRequestIfEnabled();
+        }
+
+        var ct = HttpContext.RequestAborted;
+        var preferences = await unitOfWork.UserRepository.GetPreferencesForUser(UserId, ct);
+        var koboSyncPreferences = preferences.KoboSyncPreferences;
+
+        if (tagId.Equals(KoboSyncService.OnDeckId))
+        {
+            koboSyncPreferences.CreateOnDeckCollection = false;
+        }
+        else
+        {
+            if (!int.TryParse(tagId.Split(':').Last(), out var kavitaId))
+            {
+                return BadRequest();
+            }
+
+            if (tagId.StartsWith("rl:"))
+            {
+                if (koboSyncPreferences.SyncReadingLists.Contains(kavitaId))
+                {
+                    koboSyncPreferences.SyncReadingLists.Remove(kavitaId);
+                    koboSyncPreferences.ReadingListSyncEnabled = koboSyncPreferences.SyncReadingLists.Count > 0;
+                }
+            }
+            else if (tagId.StartsWith("col:"))
+            {
+                if (koboSyncPreferences.SyncCollections.Contains(kavitaId))
+                {
+                    koboSyncPreferences.SyncCollections.Remove(kavitaId);
+                    koboSyncPreferences.CollectionSyncEnabled = koboSyncPreferences.SyncCollections.Count > 0;
+                }
+            }
+        }
+
+        await unitOfWork.CommitAsync(ct);
+
+        return Ok();
+    }
+
+    /// <summary>
+    /// Dummy implementation of some tags endpoints (may happen when switching kavita servers)
+    ///
+    /// Not intended for use beyond Kobo devices
+    /// </summary>
+    /// <param name="tagId"></param>
+    /// <example>I don't actually remember what they're used for</example>
+    /// <returns></returns>
+    [HttpGet("v1/library/tags/{tagId}")]
+    [HttpPost("v1/library/tags/{tagId}")]
+    public async Task<ActionResult> UnknownTagActions(string tagId)
+    {
+        if (!(tagId.StartsWith("rl:") || tagId.StartsWith("col:")))
+        {
+            return await koboSyncService.ProxyRequestIfEnabled();
         }
 
         return Ok();
@@ -455,19 +511,81 @@ public class KoboController(
     [ChapterAccess(failOnMissing: false, chapterIdKey: "bookId")]
     public async Task<ActionResult> GetReviews(string bookId)
     {
-        if (!int.TryParse(bookId, out _))
+        var ct = HttpContext.RequestAborted;
+
+        if (!int.TryParse(bookId, out var kavitaId))
         {
             return await koboSyncService.ProxyRequestIfEnabled();
         }
 
+        var reviews = await unitOfWork.UserRepository.GetKoboReviewsForChapterAsync(UserId, [kavitaId], false, ct);
+        if (await licenseService.HasActiveLicense(ct: ct))
+        {
+            var metadataProvider = await unitOfWork.ChapterRepository.GetEffectiveMetadataProviderAsync(kavitaId, ct);
+            if (metadataProvider is Models.Entities.Enums.MetadataProvider.Mangabaka) // Does not have chapter reviews
+            {
+                var ids = await unitOfWork.ChapterRepository.GetParentIdsForChapter(kavitaId, ct);
+                if (ids.HasValue)
+                {
+                    var seriesReviews = await unitOfWork.SeriesRepository.GetKoboExternalReviewsAsync(ids.Value.SeriesId, ct);
+
+                    reviews.AddRange(seriesReviews.Select(r => r with
+                    {
+                        CrossRevisionId = bookId,
+                        ProductId = bookId,
+                        PublicationId = bookId,
+                        RevisionId = bookId,
+                    }));
+                }
+            }
+            else
+            {
+                reviews.AddRange(await unitOfWork.ChapterRepository.GetKoboExternalReviewsAsync(kavitaId, ct));
+            }
+        }
+
         return Ok(new KoboReviewsResponseDto
         {
-            CurrentPageIndex = 0,
-            Items = [],
-            TotalPageCount = 0,
+            CurrentPageIndex = 1,
             Cursor = string.Empty,
-            ReviewSummary = []
+            Items = reviews,
+            ReviewSummary = reviews.GroupBy(r => r.CrossRevisionId).ToDictionary(g => g.Key,
+                g => new KoboReviewSummaryDto
+                {
+                    AvgRating = g.Average(r => r.Rating),
+                    NumberOfReviews = g.Count(),
+                    OpinionCount = 0,
+                    RatingHistogram = []
+                }),
+            TotalPageCount = 1
         });
+    }
+
+    [HttpPost("v1/products/{bookId}/rating/{rating:int}")]
+    [ChapterAccess(failOnMissing: false, chapterIdKey: "bookId")]
+    public async Task<ActionResult> UpdateRating(string bookId, int rating)
+    {
+        if (!int.TryParse(bookId, out var kavitaId))
+        {
+            return await koboSyncService.ProxyRequestIfEnabled();
+        }
+
+        var ct = HttpContext.RequestAborted;
+        var user = await unitOfWork.UserRepository.GetUserByIdAsync(UserId, AppUserIncludes.Ratings, ct);
+        var seriesId = await unitOfWork.ChapterRepository.GetSeriesIdForChapter(kavitaId, ct);
+        if (user is null || seriesId is null)
+        {
+            return NotFound();
+        }
+
+        await ratingService.UpdateChapterRating(user, new UpdateRatingDto
+        {
+            SeriesId = seriesId.Value,
+            ChapterId = kavitaId,
+            UserRating = Math.Clamp(rating, 0, 5)
+        }, ct);
+
+        return Ok();
     }
 
     /// <summary>
@@ -489,7 +607,7 @@ public class KoboController(
             return await koboSyncService.ProxyRequestIfEnabled();
         }
 
-        var rec = await unitOfWork.ChapterRepository.GetKoboRecommendationAsync(UserId, kavitaId, ct);
+        var rec = await koboSyncService.GetKoboRecommendationsAsync(UserId, kavitaId, ct);
 
         return Ok(rec);
     }
@@ -512,7 +630,7 @@ public class KoboController(
             return await koboSyncService.ProxyRequestIfEnabled();
         }
 
-        var detail = await unitOfWork.ChapterRepository.GetKoboBookDetailsAsync(kavitaId, ct);
+        var detail = await koboSyncService.GetKoboBookDetailsAsync(kavitaId, ct);
         if (detail is null)
         {
             return NotFound();
@@ -601,7 +719,7 @@ public class KoboController(
     /// </summary>
     /// <param name="bookId"></param>
     /// <returns></returns>
-    [HttpPut("v1/products/{bookId}/reviews")]
+    [HttpPost("v1/products/{bookId}/reviews")]
     [DisallowRole(PolicyConstants.ReadOnlyRole)]
     [ChapterAccess(failOnMissing: false, chapterIdKey: "bookId")]
     public async Task<ActionResult> UpdateReview(string bookId)
@@ -640,6 +758,11 @@ public class KoboController(
 
         await unitOfWork.CommitAsync(ct);
 
+        BackgroundJob.Enqueue<IScrobblingService>(s => s.ScrobbleChapterReviewUpdate(UserId,
+            seriesId.Value, kavitaId, CancellationToken.None));
+        BackgroundJob.Enqueue<IScrobblingService>(s => s.ScrobbleChapterRatingUpdate(UserId,
+            seriesId.Value, kavitaId, CancellationToken.None));
+
         return Ok();
     }
 
@@ -672,7 +795,7 @@ public class KoboController(
             return NotFound();
         }
 
-        var reviews = await unitOfWork.UserRepository.GetKoboReviewsForChapterAsync(UserId, kavitaIds, ct);
+        var reviews = await unitOfWork.UserRepository.GetKoboReviewsForChapterAsync(UserId, kavitaIds, true, ct);
 
         return Ok(new KoboReviewsResponseDto
         {
@@ -699,6 +822,23 @@ public class KoboController(
     /// <returns></returns>
     [HttpGet("v1/user/wishlist")]
     public async Task<ActionResult> GetWishlist()
+    {
+        if ((await KoboSyncSettings).ForwardToKoboStore)
+        {
+            return await koboSyncService.ProxyRequestIfEnabled();
+        }
+
+        return Ok(KoboWishlistResponseDto.Empty);
+    }
+
+    /// <summary>
+    /// Dummy implementation to reduce failure when forward is off. Returns an empty pagination response
+    ///
+    /// Not intended for use beyond Kobo devices
+    /// </summary>
+    /// <returns></returns>
+    [HttpGet("v1/user/recommendations")]
+    public async Task<ActionResult> GetRecommendations()
     {
         if ((await KoboSyncSettings).ForwardToKoboStore)
         {
@@ -740,7 +880,7 @@ public class KoboController(
         return koboSyncService.ProxyRequestIfEnabled();
     }
 
-    private string KoboDeviceId => Request.Headers[KoboHeaders.KoboDeviceId].FirstOrDefault() ?? string.Empty;
+    private string KoboDeviceId => KoboRequest?.DeviceId ?? string.Empty;
 
     private Task<AppUserKoboSyncPreferences> KoboSyncSettings => unitOfWork.UserRepository.GetKoboSyncPreferences(UserId, HttpContext.RequestAborted);
 

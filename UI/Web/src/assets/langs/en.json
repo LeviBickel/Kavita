@@ -110,6 +110,8 @@
         "opds": "OPDS",
         "image-only": "Images",
         "add-auth-key": "New",
+        "rotate-all": "Rotate all",
+        "confirm-rotate-all": "Are you sure you want to rotate all your auth keys?",
         "description": "An Auth Key is like a password. Rotating it will invalidate any existing clients.",
         "copy-key": "{{common.copy}}",
         "clients-opds-error": "Failed to load OPDS url for key: {{key}}",
@@ -137,13 +139,33 @@
     },
 
     "dashboard": {
-        "no-libraries": "There are no libraries setup yet. Create some in",
-        "server-settings-link": "Server settings",
-        "not-granted": "You haven't been granted access to any libraries.",
         "on-deck-title": "On Deck",
         "recently-updated-title": "Recently Updated Series",
         "recently-added-title": "Newly Added Series",
-        "more-in-genre-title": "More In {{genre}}"
+        "more-in-genre-title": "More In {{genre}}",
+        "no-streams-title": "Your dashboard is empty",
+        "no-streams-description": "Every dashboard stream is hidden. Turn some back on to see your series here.",
+        "all-streams-empty-title": "Nothing to show right now",
+        "all-streams-empty-description": "Your dashboard sections are empty. Start reading something or change which sections show.",
+        "customize-dashboard": "Customize dashboard"
+    },
+
+    "dashboard-empty-state": {
+        "no-libraries-title": "No libraries yet",
+        "no-libraries-description": "Add a library pointing at a folder of your books, manga or comics, and Kavita will scan it.",
+        "add-library": "Add Library",
+        "not-granted-title": "No libraries to show",
+        "not-granted-description": "You haven't been granted access to any libraries.",
+        "no-series-title": "No series yet",
+        "no-series-description": "Your libraries haven't found anything to read yet. Here is what each one ran into.",
+        "edit-folders": "Edit folders",
+        "open-settings": "Open library settings",
+        "scan-again": "Scan again",
+        "scan-in-progress": "A scan of this library is queued or running. This updates when it finishes.",
+        "docker-mapping-hint": "On Docker, check that the folder is mapped into the container.",
+        "docker-guide-link": "Docker guide",
+        "nothing-yet-title": "Nothing here yet",
+        "nothing-yet-description": "There's nothing to read in your libraries yet."
     },
 
     "edit-user": {
@@ -163,7 +185,8 @@
         "identity-provider": "Identity provider",
         "identity-provider-tooltip": "Kavita users are never synced with OIDC accounts.",
         "libraries-label": "{{common.libraries}}",
-        "roles-label": "{{common.roles}}"
+        "roles-label": "{{common.roles}}",
+        "username-pattern-validation": "{{validation.username-pattern-validation}}"
     },
 
     "scrobble-event-type-pipe": {
@@ -176,7 +199,8 @@
     },
 
     "spoiler": {
-        "click-to-show": "Spoiler, click to show"
+        "click-to-show": "Spoiler, click to show",
+        "labelled-click-to-show": "Spoiler: {{label}}, click to show"
     },
     "reviews": {
         "user-reviews-local": "Local Reviews",
@@ -216,7 +240,7 @@
         "title": "Want To Read",
         "series-count": "{{common.series-count}}",
         "no-items": "There are no items. Try adding a series.",
-        "no-items-filtered": "No items match your current filter."
+        "no-items-filtered": "{{common.no-data-filtered}}"
     },
 
     "user-preferences": {
@@ -434,11 +458,13 @@
         "actions-header": "{{manage-users.actions-header}}",
         "warning": "Warning",
         "client-devices-header": "Client Devices",
+        "client-devices-description": "Every other way something connects to Kavita: the web app and browsers, e-readers like Kobo, reading apps over OPDS or KOReader sync, and scripts or tools using an auth key. Each shows up here after it first connects.",
         "sendto-device-header": "Email-based Devices"
     },
 
     "server-devices": {
         "client-devices-header": "{{manage-devices.client-devices-header}}",
+        "client-devices-description": "{{manage-devices.client-devices-description}}",
         "client-devices-this-month-header": "Client Devices this Month",
         "client-devices-mobile-vs-pc-header": "Mobile vs PC this Month",
         "no-data": "{{common.no-data}}"
@@ -455,17 +481,30 @@
         "cancel": "{{common.cancel}}"
     },
 
-    "client-device-card": {
+    "client-device-item": {
         "auth-type-label": "Authentication Type",
-        "browser-label": "Browser",
-        "platform-label": "{{manage-devices.platform-label}}",
-        "screen-label": "Screen",
-        "version-label": "App Version",
-        "first-seen-label": "First Seen",
-        "last-seen-label": "Last Seen",
+        "app-version": "v{{version}}",
+        "first-seen-tooltip": "First seen {{date}}",
         "active": "Active",
+        "name-alt": "Device name",
         "save": "{{common.save}}",
-        "local": "Local"
+        "configure": "Configure",
+        "configure-alt": "Configure {{device}}",
+        "actions-alt": "Actions for {{device}}"
+    },
+
+    "client-device-groups": {
+        "count-alt": "Devices: {{count}}",
+        "e-readers-title": "E-readers",
+        "e-readers-hint": "Kobo",
+        "browsers-title": "Browsers",
+        "browsers-hint": "Web app and plain browsers",
+        "reading-apps-title": "Reading apps",
+        "reading-apps-hint": "KOReader, Panels, Librera, OPDS",
+        "tooling-title": "Tooling",
+        "tooling-hint": "Scripts and API tools like Postman, curl, Python and PowerShell",
+        "unknown-title": "Unknown",
+        "unknown-hint": "Nothing in the user agent that Kavita recognizes"
     },
 
 
@@ -477,7 +516,8 @@
         "reset": "{{common.reset}}",
         "save": "{{common.save}}",
         "passwords-must-match": "Passwords must match",
-        "permission-error": "You do not have permission to change your password. Reach out to the admin of the server."
+        "permission-error": "You do not have permission to change your password. Reach out to the admin of the server.",
+        "logout-other-devices-label": "Log out other devices"
     },
 
     "change-username": {
@@ -596,11 +636,19 @@
         "path-label": "Path",
         "path-placeholder": "Start typing or select path",
         "instructions": "Select a folder to enter it. Don't see your folder? Try checking / first.",
+        "instructions-windows": "Select a folder to enter it.",
         "type-header": "Type",
         "name-header": "Name",
         "cancel": "{{common.cancel}}",
-        "share": "Share",
+        "select": "Select",
         "help": "{{common.help}}"
+    },
+
+    "library-detail": {
+        "no-data": "No series in this library yet",
+        "no-data-description": "Nothing has been found here. Scan the library or check its folders if you expected to see something.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
+        "no-data-filtered-description": "{{common.no-data-filtered-description}}"
     },
 
     "library-access-modal": {
@@ -900,7 +948,8 @@
         "error-label": "Error: ",
         "close": "{{common.close}}",
         "cancel": "{{common.cancel}}",
-        "save": "{{common.save}}"
+        "save": "{{common.save}}",
+        "logout-other-devices-label": "Force logout the user everywhere"
     },
 
     "all-series": {
@@ -1049,8 +1098,7 @@
         "checkout-ready-label": "Your checkout is ready",
         "checkout-ready-help": "Open the secure Stripe checkout to complete your renewal. You can close this once payment is done and re-check.",
         "pay-now-label": "Pay now",
-        "done-label": "{{common.done}}",
-        "link-sent-error": "Unable to start the renewal. Please try again or contact support."
+        "done-label": "{{common.done}}"
     },
 
     "cancel-license": {
@@ -1094,7 +1142,8 @@
         "registration-failed": "License activation failed. Verify your license key and email are correct.",
         "already-registered": "This license is registered to another server. Use 'Reset license' first.",
         "subscription-inactive": "Your subscription is not active. Renew at kavitareader.com.",
-        "internal-error": "An internal error occurred. Please contact Kavita+ support."
+        "internal-error": "An internal error occurred. Please contact Kavita+ support.",
+        "blocked": "This account can't use Kavita+. Contact support at kavitareader@gmail.com."
     },
 
     "kavita-plus-subscription-status-pipe": {
@@ -1556,7 +1605,8 @@
         "email-label": "{{common.email}}",
         "password-validation": "{{validation.password-validation}}",
         "register": "Register",
-        "error-label": "Error:"
+        "error-label": "Error:",
+        "username-pattern-validation": "{{validation.username-pattern-validation}}"
     },
 
     "confirm-email-change": {
@@ -1578,11 +1628,13 @@
         "title": "Register",
         "description": "Complete the form to register an admin account",
         "username-label": "{{common.username}}",
-        "email-label": "{{common.email}}",
+        "email-label": "Email (optional)",
         "email-tooltip": "Email does not need to be a real address, but provides access to forgot password. It is not sent outside the server unless Kavita emails you.",
+        "email-help": "Provides Forgot Password and email functionality",
         "password-label": "{{common.password}}",
         "password-validation": "{{validation.password-validation}}",
-        "register": "Register"
+        "register": "Register",
+        "username-pattern-validation": "{{validation.username-pattern-validation}}"
     },
 
     "series-detail": {
@@ -1835,16 +1887,18 @@
 
     "audit-log-messages": {
         "rate-limit-hit": "Rate Limit Hit",
-        "invalid-token": "Invalid AniList Token",
+        "api-unavailable": "Kavita+ or the provider is unavailable",
+        "invalid-token": "Invalid Token",
         "unknown-series": "Unknown Series",
         "series-dont-match": "Series Marked as Do Not Match",
         "scrobble-hold-active": "Series Is on Hold",
         "library-scrobbling-disabled": "Library Scrobbling Disabled",
-        "token-expired": "AniList Token Has Expired",
+        "token-expired": "Token Has Expired",
         "no-matches": "No matches with enough certainty found to automatically pick",
         "too-many-matches": "More than one match with high certainty found, manual intervention required",
         "series-missing-required-ids": "Cannot scrobble as this series is missing required external ids",
-        "chapter-missing-required-ids": "Cannot scrobble as this chapter is missing required external ids"
+        "chapter-missing-required-ids": "Cannot scrobble as this chapter is missing required external ids",
+        "missing-provider-id": "Cannot scrobble as this series is missing the external id for this provider"
     },
 
     "reading-progress-status-pipe": {
@@ -1886,7 +1940,9 @@
         "change-provider-help": "Choose a different provider to search against for this series",
         "provider-switch-help": "Results are from {{provider}}. Applying a match will switch this series to {{provider}}",
         "is-standalone-label": "Is standalone",
-        "is-standalone-tooltip": "Enable if this series represents a single book, and hardcover doesn't have a series entry for it"
+        "is-standalone-tooltip": "Enable if this series represents a single book, and hardcover doesn't have a series entry for it",
+        "bad-match": "Bad match",
+        "bad-match-tooltip": "Clear all external ids and search again"
     },
 
     "match-series-result-item": {
@@ -2014,27 +2070,39 @@
         "sort-label": "Sort",
         "name-label": "Name",
         "issue-count-label": "Issue Count",
-        "series-count-label": "Series Count"
+        "series-count-label": "Series Count",
+        "no-data": "{{common.no-data}}",
+        "no-data-description": "People show up here once a scanned file names a writer, artist or other role in its metadata.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
+        "no-data-filtered-description": "{{common.no-data-filtered-description}}"
     },
 
     "browse-genres": {
         "title": "Browse Genres",
         "genre-count": "{{num}} Genres",
         "issue-count": "{{common.issue-count}}",
-        "series-count": "{{common.series-count}}"
+        "series-count": "{{common.series-count}}",
+        "no-data": "{{common.no-data}}",
+        "no-data-description": "Genres show up here once a scanned series has one in its metadata or Kavita+ adds one."
     },
 
     "browse-tags": {
         "title": "Browse Tags",
         "genre-count": "{{num}} Tags",
         "issue-count": "{{common.issue-count}}",
-        "series-count": "{{common.series-count}}"
+        "series-count": "{{common.series-count}}",
+        "no-data": "{{common.no-data}}",
+        "no-data-description": "Tags show up here once a scanned series has one in its metadata, or Kavita+ adds one."
     },
 
     "all-annotations": {
         "title": "All Annotations",
         "annotations-count": "{{num}} Annotations",
-        "export": "Export"
+        "export": "Export",
+        "no-data": "{{common.no-data}}",
+        "no-data-description": "Highlight text in the book reader to add an annotation.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
+        "no-data-filtered-description": "{{common.no-data-filtered-description}}"
     },
 
     "person-detail": {
@@ -2047,6 +2115,28 @@
         "no-info": "No information about this Person"
     },
 
+    "folder-check-warnings": {
+        "folder-missing": "This folder doesn't exist on the server.",
+        "folder-unreadable": "Kavita can't read this folder. Check its permissions.",
+        "folder-empty": "This folder is empty on the server.",
+        "folder-files-at-root": "Files sit directly in this root folder, where Kavita never looks. Kavita only scans folders from the root.",
+        "folder-no-supported-files": "No files Kavita can read were found in this folder. Kavita reads archives (.cbz, .cbr, .zip, .rar, .7z, .cb7, .cbt), EPUB, PDF and images (.png, .jpg, .webp, .gif, .avif).",
+        "folder-wrong-types": "Found {{found}}, but this library only reads {{reads}}.",
+        "folder-some-skipped": "{{read}} files will be read. {{skipped}} will be skipped.",
+        "folder-all-excluded": "All {{count}} files here match your exclude patterns.",
+        "folder-unreadable-subfolders": "Kavita can't open {{count}} of the folders inside this folder, so their files aren't counted. Check their permissions.",
+        "folder-timed-out": "This folder was too slow to read and timed out. Some files may not be counted.",
+        "file-type-count": "{{count}} {{type}} files",
+        "file-type-count-capped": "{{count}}+ {{type}} files",
+        "turn-on-file-type": "Turn on {{type}} in File Types",
+        "change-library-type": "Change the library type",
+        "edit-exclude-patterns": "Edit exclude patterns",
+        "folder-guide-link": "Folder guide",
+        "docker-mapping-hint": "Check that this folder is mapped into the container.",
+        "docker-permissions-hint": "Check the PUID and PGID the container runs as.",
+        "docker-guide-link": "Docker guide"
+    },
+
     "library-settings-modal": {
         "close": "{{common.close}}",
         "edit-title": "Edit {{name}}",
@@ -2056,17 +2146,19 @@
         "last-scanned-label": "Last Scanned:",
         "type-label": "Type",
         "type-tooltip": "Library type determines how filenames are parsed and if the UI shows Chapters (Manga) vs Issues (Comics). Check the wiki for more details on the differences between the library types.",
-        "kavitaplus-eligible-label": "Kavita+ Eligible",
-        "kavitaplus-eligible-tooltip": "Supports Kavita+ metadata features and/or Scrobbling",
-        "folder-description": "Add folders to your library",
+        "no-kavitaplus-metadata": "{{type}} libraries can't get metadata from Kavita+.",
+        "no-kavitaplus-scrobbling": "{{type}} libraries can't scrobble reading progress to Kavita+ providers.",
+        "folder-description": "Root folders that make up the library. Files placed directly in a root folder are skipped.",
         "browse": "Browse for Media Folders",
-        "help-us-part-1": "Help us out by following ",
-        "help-us-part-2": "our guide",
-        "help-us-part-3": "to naming and organizing your media.",
-        "naming-conventions-part-1": "Kavita has ",
-        "naming-conventions-part-2": "folder requirements.",
-        "naming-conventions-part-3": "Check this link to ensure you are following, else files may not show up in scan.",
-        "cover-description": "Custom library image icons are optional",
+        "no-folder-label": "No folder chosen yet. Pick the folder that holds your series folders.",
+        "choose-folder": "Choose a folder",
+        "remove-folder-alt": "Remove {{folder}}",
+        "folder-warnings-announcement": "Folders that need attention: {{count}}. The details are under each folder.",
+        "folder-guide": "Kavita works best with each series in its own folder, named a sane way. Read the {{guideLink}} first, or files may not show up after a scan.",
+        "folder-guide-link": "folder and naming guide",
+        "manage-reading-list-recommendation": "Recommended: leave this off and build reading lists with the {{managerLink}} instead.",
+        "reading-list-manager-link": "Reading List Manager",
+        "kavitaplus-section-title": "Kavita+",
         "cover-description-extra": "Library image should not be large. Aim for a small file, 32x32 pixels in size. Kavita does not perform validation on size.",
         "manage-collection-label": "Manage Collections",
         "manage-collection-tooltip": "Should Kavita create Collections from SeriesGroup tags found within ComicInfo.xml/opf files",
@@ -2086,9 +2178,9 @@
         "include-in-search-label": "Include in Search",
         "include-in-search-tooltip": "Should series and any derived information (genres, people, files) from the library be included in search results.",
         "enable-metadata-label": "Enable Metadata (ComicInfo/Epub/PDF)",
-        "enable-metadata-tooltip": "Allow Kavita to read metadata files which override filename parsing.",
+        "enable-metadata-tooltip": "Allow Kavita to read metadata files which override filename parsing. Disable this for pure PDF libraries when having grouping issues.",
         "metadata-provider-label": "Metadata Provider",
-        "metadata-provider-tooltip": "Select the source Kavita pulls metadata from.",
+        "metadata-provider-tooltip": "Select the source Kavita+ pulls metadata from.",
         "remove-prefix-for-sortname-label": "Remove common prefixes for Sort Name",
         "remove-prefix-for-sortname-tooltip": "Kavita will remove common prefixes like 'The', 'A', 'An' from titles for sort name. Does not override set metadata.",
         "inherit-web-links-label": "Inherit web links from first chapter",
@@ -2105,8 +2197,7 @@
         "file-type-group-tooltip": "What types of files should Kavita scan for. For example, Archive will include all cb*, zip, rar, etc files.",
         "exclude-patterns-label": "Exclude Patterns",
         "exclude-patterns-tooltip": "Configure a set of patterns (Glob syntax) that Kavita will match when scanning directories and exclude from Scanner results.",
-        "help": "{{common.help}}",
-        "files-at-root-warning": "One or more folders contains files at the root. Kavita does not support this."
+        "help": "{{common.help}}"
     },
 
     "file-type-group-pipe": {
@@ -2511,6 +2602,35 @@
         "custom": "Custom kepubify from appsettings.json"
     },
 
+    "kobo-device-preset-pipe": {
+        "custom": "Custom",
+        "libra-colour": "Libra Colour",
+        "clara-colour": "Clara Colour",
+        "libra-two": "Libra 2 / Libra H2O",
+        "clara-bw": "Clara BW / Clara 2E / Clara HD",
+        "sage": "Sage / Forma",
+        "elipsa": "Elipsa / Aura ONE"
+    },
+
+    "kobo-crop-mode-pipe": {
+        "off": "Off",
+        "margins": "Margins",
+        "margins-and-page-numbers": "Margins and Page Numbers"
+    },
+
+    "kobo-spread-mode-pipe": {
+        "leave": "Leave as Is",
+        "split": "Split",
+        "rotate": "Rotate",
+        "split-and-rotate": "Split and Rotate"
+    },
+
+    "reading-direction-override-pipe": {
+        "use-reading-profile": "Use Reading Profile",
+        "left-to-right": "{{preferences.left-to-right}}",
+        "right-to-left": "{{preferences.right-to-left}}"
+    },
+
     "kepubify-check-status-pipe": {
         "checking": "Checking kepubify…",
         "supported": "Kepub conversion is working",
@@ -2542,6 +2662,7 @@
         "description": "This table contains issues found during scrobbling. You can clear it at any time and wait for the next scrobble upload to see. If there is an unknown series, use the match to correct and enqueue events again.",
         "filter-label": "{{common.filter}}",
         "clear-errors": "Clear Errors",
+        "provider-header": "Provider",
         "series-header": "Series",
         "created-header": "Created",
         "comment-header": "Comment",
@@ -2568,9 +2689,9 @@
         "port-label": "Port",
         "port-tooltip": "Port the server listens on. This is fixed if you are running on Docker. Requires restart to take effect.",
         "backup-label": "Days of Backups",
-        "backup-tooltip": "The number of backups to maintain. Default is 30, minimum is 1, maximum is 30.",
+        "backup-tooltip": "Max age in days of a backup. Default is 30, minimum is 1, maximum is 50.",
         "log-label": "Days of Logs",
-        "log-tooltip": "The number of logs to maintain. Default is 30, minimum is 1, maximum is 30.",
+        "log-tooltip": "Max age in days of a log file. Default is 30, minimum is 1, maximum is 50.",
         "logging-level-label": "Logging Level",
         "logging-level-tooltip": "Use debug to help identify issues. Debug can eat up a lot of disk space.",
         "cache-size-label": "Cache Size",
@@ -2584,6 +2705,8 @@
         "enable-opds": "Enable OPDS",
         "kobo-label": "Enable Kobo Sync",
         "kobo-tooltip": "Enable Kobo Sync support for all users on the server. Covers and downloads may fail if your hostname is not set",
+        "kobo-defaults-label": "Default Kobo Settings",
+        "kobo-defaults-tooltip": "The image settings a Kobo starts with on its first sync, and a switch that turns image processing off for every Kobo.",
         "kepubify-restart-required": "A custom kepubify can be set as KepubifyPath in appsettings.json. Changing it requires a manual restart of Kavita to take effect.",
         "enable-kepubify-label": "Convert Epubs to Kepub for Kobo",
         "enable-kepubify-tooltip": "Kobo devices get kepub files, which let reading progress sync to the exact position. When off, books sync to Kobo as plain epub, and reading progress only syncs to the chapter.",
@@ -2965,38 +3088,63 @@
 
     "manage-kobo": {
         "kobo-sync-settings-title": "Sync Settings",
+        "setup-title": "Setup your Kobo",
+        "description": "Setup how your content from Kavita will sync to your Kobo. You can learn how to setup your device {{wikiLink}}",
+        "wiki": "here",
         "kobo-sync-disabled-alert": "Kobo Sync has been disabled by your administrator.",
         "kobo-sync-no-download-role": "Kobo Sync requires the Download role. Ask your administrator for help.",
+        "kobo-sync-no-host-name": "Kobo Sync requires a Hostname set. Ask your administrator for help.",
+        "kobo-sync-no-host-name-admin-action": "Setup a hostname so Kobo Sync can be used by everyone",
+        "hostname-label": "{{manage-email-settings.host-name-label}}",
+        "hostname-tooltip": "This tells Kobo how to reach the Kavita server.",
         "sync-item-limit-label": "Sync Item Limit",
         "sync-item-limit-tooltip": "Maximum number of items sent to the device per sync request. Between 25 and 100.",
-        "forward-to-kobo-store-label": "Forward to Kobo Store",
-        "forward-to-kobo-store-tooltip": "Forward requests for books outside your Kavita library to the official Kobo store. Disable to stop the device from talking to Kobo's servers.",
+        "forward-to-kobo-store-label": "Forward to Kobo",
+        "forward-to-kobo-store-tooltip": "Enable Kobo Store features on your eReader, including buying books, Discover, and seeing your Kobo purchases next to your Kavita library. Disable to keep your device from contacting Kobo's servers.",
+        "create-on-deck-collection-label": "On Deck Tag",
+        "create-on-deck-collection-tooltip": "Sync your On Deck to Kobo as a Tag",
         "sync-sources-title": "Sync Sources",
+        "sync-sources-tooltip": "Configure which book/chapters should be synced to your Kobo. Everything is synced for each source unless specific items are selected",
         "sync-libraries-label": "Libraries",
-        "sync-libraries-tooltip": "Enable to sync chapters in your libraries. If none are selected, all are synced",
+        "sync-libraries-tooltip": "Enable to sync chapters in your libraries.",
         "sync-libraries-selection-label": "Libraries to sync",
         "sync-reading-lists-label": "Reading Lists",
-        "sync-reading-lists-tooltip": "Enable to sync reading lists to your kobo as tags. If none are selected, all are synced",
+        "sync-reading-lists-tooltip": "Enable to sync reading lists to your kobo as tags.",
         "sync-reading-lists-selection-label": "Reading lists to sync",
         "sync-collections-label": "Collections",
-        "sync-collections-tooltip": "Enable to sync collections to your kobo as tags. If none are selected, all are synced",
+        "sync-collections-tooltip": "Enable to sync collections to your kobo as tags.",
         "sync-collections-selection-label": "Collections to sync",
         "sync-smart-filters-label": "Sync Smart Filters",
         "sync-smart-filters-tooltip": "Coming soon. Smart Filters cannot be used as a Kobo sync source yet",
         "managed-collection-label": "Managed Collection",
         "managed-collection-tooltip": "Collection used to add recommendation to when \"purchasing\" them on your Kobo. Required for the feature to work",
         "kobo-devices-title": "Kobo Devices",
-        "kobo-devices-description": "Each device has a sync point associated with it. Managed deleted chapters, or delete the sync point to reset",
-        "device-id-label": "Device ID",
+        "kobo-devices-description": "Each Kobo that syncs with your account is listed here. Use the gear to rename it or change how comics are converted for its screen. Forget a device to make it start a fresh sync.",
+        "device-label": "Device",
+        "copy-device-id-alt": "Copy device id",
+        "display-label": "Display",
+        "size-value": "{{width}}×{{height}}",
+        "color-label": "Color",
+        "grayscale-label": "Grayscale",
+        "no-profile-label": "Not set up yet",
+        "no-profile-tooltip": "Conversion settings appear after this Kobo syncs again",
+        "configure-tooltip": "Configure",
+        "configure-alt": "Configure {{device}}",
+        "forget-device-tooltip": "Forget device",
+        "forget-device-alt": "Forget {{device}}",
         "removed-chapters-label": "Chapters Removed",
         "view-removed-chapters-tooltip": "View the chapters removed on this device",
         "view-removed-chapters-alt": "View removed chapters, {{count}}",
         "last-sync-label": "Last Sync",
-        "delete-sync-point-alt": "Delete the sync point for device {{device}}",
         "no-devices-title": "No Kobo devices",
         "no-devices-description": "A device appears here after it syncs with your account for the first time.",
         "load-error-title": "Could not load Kobo settings",
-        "load-error-description": "Refresh the page to try again."
+        "load-error-description": "Refresh the page to try again.",
+        "kobo-sync-url-label": "Kobo Sync url",
+        "image-only": "{{manage-auth-keys.image-only}}",
+        "opds": "{{manage-auth-keys.opds}}",
+        "host-name-label": "{{manage-settings.host-name-label}}",
+        "host-name-tooltip": "{{manage-settings.host-name-tooltip}}"
     },
 
     "restore-chapters-modal": {
@@ -3017,6 +3165,53 @@
         "removed-at-label": "Removed",
         "select-chapter-alt": "Select {{title}}",
         "unselect-chapter-alt": "Unselect {{title}}"
+    },
+
+    "edit-kobo-settings-modal": {
+        "title": "Configure {{name}}",
+        "admin-title": "Default Kobo Settings",
+        "admin-applies-title": "Applies to new Kobos",
+        "admin-applies-body": "A Kobo syncing for the first time starts with these image settings, and its own model sets the screen size and color. Kobos already set up keep their settings.",
+        "processing-off-title": "Image processing is off",
+        "processing-off-body": "An admin turned image processing off on this server, so these image settings are not used and can't be changed for now.",
+        "disable-image-processing-label": "Turn Off Image Processing",
+        "disable-image-processing-tooltip": "Kobo downloads are only resized, made grayscale for black and white screens and compressed. Use it when building books is too slow for this server. Users can't change their image settings while it's on.",
+        "close": "{{common.close}}",
+        "cancel": "{{common.cancel}}",
+        "save": "{{common.save}}",
+        "changes-apply-title": "Changes apply to new downloads",
+        "changes-apply-body": "A book already on your Kobo keeps its old settings. Remove it from the Kobo and download it again to pick up changes.",
+        "name-label": "Name",
+        "name-tooltip": "Shown here and on the Devices page.",
+        "duplicate-name-validation": "Another of your devices already uses this name",
+        "model-label": "Model",
+        "device-id-label": "Device Id",
+        "copy-device-id-alt": "Copy device id",
+        "preset-label": "Preset",
+        "preset-tooltip": "Sets the screen size and color for a Kobo model. Pick Custom to set them yourself.",
+        "width-label": "Width",
+        "height-label": "Height",
+        "size-tooltip": "Screen size in pixels. Pages are fit within it.",
+        "greyscale-label": "Grayscale",
+        "greyscale-tooltip": "Turn pages gray. Use this for a black and white screen, it also makes files smaller.",
+        "reading-direction-label": "Reading Direction",
+        "reading-direction-tooltip": "Page order for comics and manga on this Kobo. By default, each series uses its reading profile.",
+        "image-processing-title": "Image Processing",
+        "quality-label": "Image Quality",
+        "quality-tooltip": "JPEG quality of each page. Higher looks better but makes larger files.",
+        "crop-margins-label": "Crop Margins",
+        "crop-margins-tooltip": "Trims the empty border around each page so the art fills more of the screen, never more than 10% from a side.",
+        "spreads-label": "Two-Page Spreads",
+        "spreads-tooltip": "Split cuts a spread into two pages in reading order. Rotate turns it sideways to fill the screen. Very wide pages are rotated instead of split.",
+        "allow-upscale-label": "Enlarge Small Pages",
+        "allow-upscale-tooltip": "Enlarge pages smaller than the screen. When off, they keep their own size and the Kobo scales them.",
+        "auto-contrast-label": "Auto Contrast",
+        "auto-contrast-tooltip": "Stretches each page so its darkest gray becomes black and its lightest becomes white.",
+        "black-level-label": "Black Level",
+        "black-level-tooltip": "Ignores stray dark specks when finding the black point. Needs Auto Contrast.",
+        "gamma-label": "Adjust Gamma",
+        "gamma-tooltip": "Below 1 lightens the mid-grays, above 1 darkens them.",
+        "gamma-value-alt": "Gamma"
     },
 
     "cbl-manager": {
@@ -3174,7 +3369,7 @@
 
     "collection-detail": {
         "no-data": "There are no items. Try adding a series.",
-        "no-data-filtered": "No items match your current filter.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
         "sync-progress": "Series Collected: {{title}}",
         "last-sync": "Last Sync: {{date}}",
         "item-count": "{{common.item-count}}",
@@ -3275,11 +3470,16 @@
         "scan-chapters-updated-label": "Chapters updated: {{count}}",
         "scan-chapters-removed-label": "Chapters removed: {{count}}",
         "scan-no-changes-label": "No changes",
+        "scan-failed-label": "Scan failed",
+        "scan-libraries-failed-label": "Libraries failed: {{count}}",
+        "scan-no-series-label": "Found no series",
         "scan-problem-files-label": "Problem files: {{count}}",
         "scan-problem-files-new-label": "Problem files: {{count}} ({{new}} new)",
         "new-problem-files-alt": "Scan of {{library}} found new problem files: {{count}}",
+        "no-series-found-alt": "Scan of {{library}} found no series",
         "finished-while-away-label": "Finished while you were away",
         "finishing-up-label": "Finishing up",
+        "finishing-up-count-label": "Finishing up: {{current}} of {{total}} series",
         "refreshing-covers-label": "Refreshing covers",
         "counting-words-label": "Counting words",
         "interrupted-label": "Stopped by a server restart",
@@ -3316,7 +3516,11 @@
         "show-label": "Show",
         "hide-label": "Hide",
         "show-problem-files-label": "Show problem files",
-        "hide-problem-files-label": "Hide problem files"
+        "hide-problem-files-label": "Hide problem files",
+        "missing-roots-label": "Root folders not found, series only there were kept. Fix or remove them in library settings: {{folders}}",
+        "no-series-found-label": "The folders may hold file types this library doesn't read, files directly in the root, or files your exclude patterns skip.",
+        "library-no-series-found-label": "Found no series. The folders may hold file types this library doesn't read, files directly in the root, or files your exclude patterns skip.",
+        "open-library-settings": "Open library settings"
     },
 
     "event-title-pipe": {
@@ -3328,6 +3532,7 @@
         "debug-export-progress": "Building debug export",
         "cleanup-progress": "Cleaning up",
         "cover-update-progress": "Refreshing covers: {{libraryName}}",
+        "cover-update-series-progress": "Refreshing covers: {{seriesName}}",
         "word-count-analyzer-progress": "Counting words: {{libraryName}}",
         "convert-media-progress": "Converting media",
         "smart-collection-sync": "Syncing {{collectionName}}",
@@ -3338,14 +3543,15 @@
         "book-theme-progress": "Processing book theme {{themeName}}",
         "update-available": "Kavita {{version}} is available",
         "scrobbling-key-expired": "{{provider}} connection expired",
+        "scrobble-sync-completed": "Scrobbling finished: {{sent}} sent, {{failed}} failed",
         "external-match-rate-limit": "Kavita+ rate limit reached"
     },
 
     "event-message-pipe": {
         "root-folders-inaccessible-label": "Library folders can’t be reached",
-        "root-folders-inaccessible-description": "Check that these drives are connected, then rescan: {{folders}}",
+        "root-folders-inaccessible-description": "Check that these folders exist and their drives are connected. On Docker, check they are mapped into the container. Then rescan: {{folders}}",
         "root-folders-empty-label": "{{libraryName}} scan aborted",
-        "root-folders-empty-description": "Some root folders are empty. Check that your mount is connected or change the root folder, then rescan.",
+        "root-folders-empty-description": "Some root folders are empty. On Docker, check they are mapped into the container. Otherwise check your mount is connected or change the root folder then rescan.",
         "root-folders-unreadable-label": "{{libraryName}} scan aborted",
         "root-folders-unreadable-description": "Some root folders can’t be read. Check the folder permissions, then rescan: {{folders}}",
         "unreadable-folders-label": "Some folders in {{libraryName}} can’t be read",
@@ -3363,6 +3569,7 @@
         "scan-series-no-files-description": "Files were expected but none were found. Check the file names, or put the series in its own folder.",
         "scan-series-folder-missing-label": "{{seriesName}} folder is missing",
         "scan-series-folder-missing-description": "Delete the series or scan the library.",
+        "scan-series-failed-label": "Scan of “{{seriesName}}” in {{libraryName}} failed",
         "scan-no-work-label": "{{seriesName}} has nothing to scan",
         "scan-no-work-description": "No folders changed since the last scan.",
         "db-write-failed-label": "Couldn’t save {{seriesName}}",
@@ -3411,7 +3618,8 @@
         "scan-now": "Scan now",
         "details": "Details",
         "open-media-issues": "Open Media Issues",
-        "download": "Download"
+        "download": "Download",
+        "open-scrobble-failures": "View failures"
     },
 
     "activity-age-pipe": {
@@ -3577,7 +3785,8 @@
         "panels": "Panels",
         "librera": "Librera",
         "opds-client": "OPDS Client",
-        "kobo": "Kobo"
+        "kobo": "Kobo",
+        "tooling": "Tooling"
     },
 
 
@@ -3729,6 +3938,7 @@
         "prev-scroll-hint": "Scroll up or click to read",
         "click-hint": "Click to read",
         "finish-hint": "Click to finish",
+        "finish-scroll-hint": "Scroll or click to finish",
         "end-of-series": "End of series",
         "end-of-reading-list": "End of reading list"
     },
@@ -4140,6 +4350,9 @@
 
     "server-stats": {
         "stats-title": "Explore",
+        "stats-loading": "Crunching the numbers. This can take a while on large libraries.",
+        "stats-load-error-title": "Could not load server totals",
+        "stats-load-error-description": "Very large libraries or slow disks can make this time out. Refresh the page to try again.",
 
         "total-series-label": "Total Series",
         "total-series-tooltip": "Total Series: {{count}}",
@@ -4206,7 +4419,10 @@
     },
 
     "profile-review-list": {
-        "no-data": "No Reviews or Reviews aren't being shared",
+        "no-data-title": "No reviews to show",
+        "no-data-description": "There are no reviews yet or this user isn't sharing them.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
+        "no-data-filtered-description": "{{common.no-data-filtered-description}}",
         "filter-label": "Filter by Series",
         "clear-rating-alt": "Clear Rating Filter"
     },
@@ -4238,6 +4454,7 @@
         "pages-count": "{{series-detail.pages-count}}",
         "words-count": "{{series-detail.words-count}}",
         "no-data": "{{common.no-data}}",
+        "no-data-description": "Reading sessions show up here once something is read.",
         "duration": "Duration",
         "pages-read": "{{reading-pace.pages-read}}",
         "words-read": "{{reading-pace.words-read}}",
@@ -4318,7 +4535,9 @@
     "profile-overview": {
         "currently-reading": "Currently Reading",
         "want-to-read": "{{side-nav.want-to-read}}",
-        "just-finished-reading": "Just Finished Reading"
+        "just-finished-reading": "Just Finished Reading",
+        "no-data": "Nothing here yet",
+        "no-data-description": "Series show up here once they're being read, finished or added to Want to Read."
     },
 
     "activity-graph": {
@@ -4458,7 +4677,10 @@
             "failed-to-update-email": "Failed to update email",
             "failed-to-update-username": "Failed to update username",
             "email-in-use": "Email already in use by another account",
-            "syncing-user": "Failed to sync your account from OIDC, please contact an administrator"
+            "syncing-user": "Failed to sync your account from OIDC, please contact an administrator",
+            "invalid-token": "Your identity provider returned a token that could not be validated, please contact an administrator",
+            "signing-key-invalid": "Your identity provider's signing certificate is invalid or expired, please contact an administrator",
+            "generic": "Something went wrong signing in with OIDC, please try again or contact an administrator"
         }
     },
 
@@ -4475,7 +4697,11 @@
     },
 
     "customize-dashboard-streams": {
-        "no-data": "All Smart filters added to Dashboard or none created yet.",
+        "no-smart-filters-title": "No smart filters yet",
+        "no-smart-filters-description": "Save a filtered view as a smart filter, then add it here to show it on your dashboard.",
+        "go-to-smart-filters": "Go to Smart Filters",
+        "all-smart-filters-added": "Every smart filter is already on your dashboard.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
         "add": "{{common.add}}",
         "filter": "{{common.filter}}",
         "clear": "{{common.clear}}",
@@ -4483,8 +4709,15 @@
     },
 
     "customize-sidenav-streams": {
-        "no-data": "All Smart filters added to Side Nav or none created yet.",
-        "no-data-external-source": "All External Sources added to Side Nav or none created yet.",
+        "no-smart-filters-title": "No smart filters yet",
+        "no-smart-filters-description": "Save a filtered view as a smart filter, then add it here to show it in your side nav.",
+        "go-to-smart-filters": "Go to Smart Filters",
+        "all-smart-filters-added": "Every smart filter is already in your side nav.",
+        "no-external-sources-title": "No external sources yet",
+        "no-external-sources-description": "Add another Kavita server then add it here to jump to it from your side nav.",
+        "go-to-external-sources": "Go to External Sources",
+        "all-external-sources-added": "Every external source is already in your side nav.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
         "add": "{{common.add}}",
         "filter": "{{common.filter}}",
         "clear": "{{common.clear}}",
@@ -4501,12 +4734,25 @@
         "description": "Enhance your experience by adding external servers and conveniently include them in your Side Nav for quick access to both your server and your friend's server.",
         "clear": "{{common.clear}}",
         "filter": "{{common.filter}}",
-        "no-data": "No External Sources exist"
+        "no-data": "No external sources yet",
+        "no-data-description": "Add another Kavita server here, then put it in your side nav to jump to it in one click.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
+        "no-data-filtered-description": "{{common.no-data-filtered-description}}",
+        "in-side-nav": "In side nav",
+        "edit-alt": "Edit {{name}}",
+        "delete-alt": "Delete {{name}}",
+        "confirm-delete": "Delete {{name}}?",
+        "confirm-delete-in-side-nav": "Delete {{name}}? It is also removed from your side nav."
     },
 
     "manage-smart-filters": {
         "delete": "{{common.delete}}",
-        "no-data": "No Smart Filters created",
+        "no-data": "No smart filters yet",
+        "no-data-description": "Open All Series (or Reading Lists, Browse People, Annotations), set up a filter, give it a name and press Save.",
+        "no-data-filtered": "{{common.no-data-filtered}}",
+        "no-data-filtered-description": "{{common.no-data-filtered-description}}",
+        "go-to-all-series": "Go to All Series",
+        "all-types": "All",
         "filter": "{{common.filter}}",
         "clear": "{{common.clear}}",
         "errored": "There is an encoding error in the filter. You need to recreate it.",
@@ -4521,18 +4767,18 @@
         "no-content": "This smart filter has no results on the dashboard"
     },
 
-    "edit-external-source-item": {
-        "not-unique": "External source exists with this host. Ensure you don't have duplicates",
-        "title": "New External Source",
-        "host-label": "Host",
+    "edit-external-source-modal": {
+        "add-title": "Add External Source",
+        "edit-title": "Edit {{name}}",
         "name-label": "Name",
+        "host-label": "Host",
         "api-key-label": "API Key",
-        "api-key-tooltip": "Not required to auto login when the host uses OIDC",
+        "api-key-help": "Not required to auto login when the host uses OIDC",
+        "name-not-unique": "You already have an external source with this name",
+        "host-not-unique": "You already have an external source with this host",
         "save": "{{common.save}}",
-        "edit": "{{common.edit}}",
         "cancel": "{{common.cancel}}",
-        "delete": "{{common.delete}}",
-        "confirm-delete": "Are you sure you want to delete {{name}} as external source?"
+        "close": "{{common.close}}"
     },
 
     "stream-pipe": {
@@ -4721,6 +4967,9 @@
         "reading-lists-deleted": "Reading lists deleted",
         "reading-list-updated": "Reading list updated",
         "confirm-delete-reading-list": "Are you sure you want to delete the reading list? This cannot be undone.",
+        "confirm-delete-kobo-reading-list": "Are you sure you want to delete the reading list? It is being used to sync media to your Kobo.",
+        "confirm-delete-reading-lists": "Are you sure you want to delete multiple reading lists?",
+        "confirm-delete-reading-lists-kobo": "Are you sure you want to delete multiple reading lists? One of these is used to sync your media to your Kobo.",
         "item-removed": "Item removed",
         "nothing-to-remove": "Nothing to remove",
         "series-added-to-reading-list": "Series added to reading list",
@@ -4760,7 +5009,6 @@
         "reading-profile-switched-series": "Using your settings for {{seriesName}}",
         "reading-profile-switch-failed": "The reading profile for {{seriesName}} failed to load, settings will not save",
         "account-registration-complete": "Account registration complete",
-        "account-migration-complete": "Account migration complete",
         "password-reset": "Password reset",
         "password-updated": "Password has been updated",
         "forced-scan-queued": "A forced scan has been started for {{name}}",
@@ -4774,8 +5022,8 @@
         "device-created": "Device created",
         "delete-device": "Are you sure you want to delete this device?",
         "kobo-sync-point": {
-            "confirm-delete": "Are you sure you want to delete this sync point? The device will start a fresh sync the next time it connects.",
-            "deleted": "Sync point deleted",
+            "confirm-delete": "Forget this device? Its conversion settings are removed too, and it starts a fresh sync the next time it connects.",
+            "deleted": "Device forgotten",
             "restored": "Chapters restored",
             "copied": "Copied device id to your clipboard"
         },
@@ -4975,7 +5223,8 @@
         "add-to-dashboard": "Add to Dashboard",
         "add-to-dashboard-tooltip": "Adds the smart filter to the bottom of your Dashboard",
         "add-to-side-nav": "Add to Side Nav",
-        "add-to-side-nav-tooltip": "Adds the smart filter to the bottom of your Side Nav"
+        "add-to-side-nav-tooltip": "Adds the smart filter to the bottom of your Side Nav",
+        "kobo-sync": "Kobo Sync"
     },
 
     "preferences": {
@@ -5155,6 +5404,16 @@
         "kepubify": "Kepub conversion"
     },
 
+    "scan-outcome-message-pipe": {
+        "not-scanned": "Kavita has no record of how this library's last scan went. Scan it to find out why it shows no series.",
+        "completed": "This library has series, but your account doesn't have access to it.",
+        "completed-empty": "The last scan found no series in this library.",
+        "root-empty": "A folder in this library is empty on the server.",
+        "root-unreadable": "Kavita can't read a folder in this library. Check its permissions.",
+        "root-missing": "A folder in this library doesn't exist on the server.",
+        "failed": "The last scan of this library failed. Scan it again, and check the logs if it fails again."
+    },
+
     "media-error-reason-pipe": {
         "unknown": "Unknown error",
         "parse-failed": "Nothing could be parsed from the file name",
@@ -5184,7 +5443,8 @@
         "min": "Value must be greater than {{min}}",
         "max": "Value must be less than {{max}}",
         "invalid-amazon-code": "ASIN should start with B0 or BT",
-        "invalid-asin": "This isn't a valid ASIN"
+        "invalid-asin": "This isn't a valid ASIN",
+        "username-pattern-validation": "Username can only use letters A-Z, numbers, and - . _ @ + /"
     },
 
     "entity-type": {
@@ -5279,6 +5539,8 @@
         "chapter-count": "{{num}} Chapters",
         "issue-count": "{{num}} Issues",
         "no-data": "No Data",
+        "no-data-filtered": "No items match your current filter.",
+        "no-data-filtered-description": "Change or clear the filter to see more.",
         "confirm": "Confirm",
         "selected": "Selected",
 

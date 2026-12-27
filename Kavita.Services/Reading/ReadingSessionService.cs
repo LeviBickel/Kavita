@@ -11,6 +11,7 @@ using Kavita.API.Services;
 using Kavita.API.Services.Reading;
 using Kavita.API.Services.SignalR;
 using Kavita.Common;
+using Kavita.Common.Extensions;
 using Kavita.Database.Extensions;
 using Kavita.Models.DTOs;
 using Kavita.Models.DTOs.Progress;
@@ -409,13 +410,21 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
                 .Distinct()
                 .ToList();
 
-            var allCompletedChapterIds = new List<int>();
+            var completedChapterIdsByUser = new Dictionary<int, HashSet<int>>();
 
             foreach (var session in expiredSessions)
             {
                 _logger.LogDebug("Closing session {SessionId} for user {UserId}", session.Id, session.AppUserId);
                 var completedIds = CloseSession(session);
-                allCompletedChapterIds.AddRange(completedIds);
+                if (completedIds.Count == 0) continue;
+
+                if (!completedChapterIdsByUser.TryGetValue(session.AppUserId, out var userChapterIds))
+                {
+                    userChapterIds = [];
+                    completedChapterIdsByUser[session.AppUserId] = userChapterIds;
+                }
+
+                userChapterIds.UnionWith(completedIds);
             }
 
             await context.SaveChangesAsync();
@@ -435,11 +444,10 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
             }
 
             // Batch update total reads
-            if (allCompletedChapterIds.Count > 0)
+            foreach (var (userId, chapterIds) in completedChapterIdsByUser)
             {
-                var distinctChapterIds = allCompletedChapterIds.Distinct().ToList();
                 await context.AppUserProgresses
-                    .Where(p => distinctChapterIds.Contains(p.ChapterId))
+                    .Where(p => p.AppUserId == userId && chapterIds.Contains(p.ChapterId))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(x => x.TotalReads, x => x.TotalReads + 1));
             }
@@ -463,7 +471,7 @@ public sealed class ReadingSessionService : IReadingSessionService, IDisposable,
         {
             var endOfStartDay = session.StartTime.Date.AddDays(1).AddTicks(-1);
             endTime = endOfStartDay;
-            endTimeUtc = TimeZoneInfo.ConvertTimeToUtc(endOfStartDay);
+            endTimeUtc = endOfStartDay.ToUtcSafe();
         }
 
         session.IsActive = false;

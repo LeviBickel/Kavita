@@ -11,6 +11,7 @@ public static class MessageEventCode
     public const string ScanReadingFiles = "scan-reading-files";
     public const string ScanGroupingSeries = "scan-grouping-series";
     public const string ScanProcessingSeries = "scan-processing-series";
+    public const string ScanFinishing = "scan-finishing";
 
     #endregion
 
@@ -26,6 +27,7 @@ public static class MessageEventCode
     public const string ScanSeriesNotNested = "scan-series-not-nested";
     public const string ScanSeriesNoFiles = "scan-series-no-files";
     public const string ScanSeriesFolderMissing = "scan-series-folder-missing";
+    public const string ScanSeriesFailed = "scan-series-failed";
     public const string ScanNoWork = "scan-no-work";
     public const string DbWriteFailed = "db-write-failed";
     public const string LibraryScanFailed = "library-scan-failed";

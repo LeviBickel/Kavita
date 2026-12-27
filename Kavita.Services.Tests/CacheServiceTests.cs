@@ -1,6 +1,7 @@
 ﻿using System.IO.Abstractions.TestingHelpers;
 using Kavita.API.Repositories;
 using Kavita.API.Services;
+using Kavita.Common;
 using Kavita.Database.Extensions;
 using Kavita.Database.Tests;
 using Kavita.Models.Builders;
@@ -78,7 +79,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(),
                 ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         var s = new SeriesBuilder("Test").Build();
         var v = new VolumeBuilder("1").Build();
@@ -94,6 +95,41 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
 
         await cleanupService.Ensure(1);
         Assert.Empty(ds.GetFiles(filesystem.Path.Join(CacheDirectory, "1"), searchOption:SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Ensure_ExtractionFailsPartway_ExtractsAgainOnNextOpen()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+
+        var filesystem = CreateFileSystem();
+        filesystem.AddFile($"{DataDirectory}Test v1.zip", new MockFileData(""));
+        var ds = new DirectoryService(Substitute.For<ILogger<DirectoryService>>(), filesystem);
+
+        var archiveService = Substitute.For<IArchiveService>();
+        archiveService.When(a => a.ExtractArchive(Arg.Any<string>(), Arg.Any<string>())).Do(ci =>
+        {
+            filesystem.AddFile($"{ci.ArgAt<string>(1)}/1.jpg", new MockFileData(""));
+            throw new KavitaException("page 2 is corrupt");
+        });
+
+        var cacheService = new CacheService(_logger, unitOfWork, ds,
+            new ReadingItemService(archiveService, Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
+
+        var s = new SeriesBuilder("Test").Build();
+        var v = new VolumeBuilder("1").Build();
+        var c = new ChapterBuilder("1")
+            .WithFile(new MangaFileBuilder($"{DataDirectory}Test v1.zip", MangaFormat.Archive).Build())
+            .Build();
+        v.Chapters.Add(c);
+        s.Volumes.Add(v);
+        s.LibraryId = 1;
+        context.Series.Add(s);
+        await context.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<KavitaException>(() => cacheService.Ensure(c.Id));
+        await Assert.ThrowsAsync<KavitaException>(() => cacheService.Ensure(c.Id));
     }
 
     // [Fact]
@@ -155,7 +191,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cleanupService = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         cleanupService.CleanupChapters(new []{1, 3});
         Assert.Empty(ds.GetFiles(CacheDirectory, searchOption:SearchOption.AllDirectories));
@@ -203,7 +239,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cacheService = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         await cacheService.CleanupCacheExceptActiveChaptersAsync();
 
@@ -229,7 +265,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cs = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         var c = new ChapterBuilder("1")
             .WithFile(new MangaFileBuilder($"{DataDirectory}1.epub", MangaFormat.Epub).Build())
@@ -272,7 +308,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cs = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         // Flatten to prepare for how GetFullPath expects
         ds.Flatten($"{CacheDirectory}1/");
@@ -318,7 +354,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cs = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         // Flatten to prepare for how GetFullPath expects
         ds.Flatten($"{CacheDirectory}1/");
@@ -361,7 +397,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cs = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         // Flatten to prepare for how GetFullPath expects
         ds.Flatten($"{CacheDirectory}1/");
@@ -408,7 +444,7 @@ public class CacheServiceTests(ITestOutputHelper outputHelper): AbstractDbTest(o
         var cs = new CacheService(_logger, unitOfWork, ds,
             new ReadingItemService(Substitute.For<IArchiveService>(),
                 Substitute.For<IBookService>(), ds, Substitute.For<ILogger<ReadingItemService>>(), Substitute.For<IAudiobookService>()),
-            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>());
+            Substitute.For<IBookmarkService>(), Substitute.For<ILocalizationService>(), Substitute.For<IImagePipeline>());
 
         // Flatten to prepare for how GetFullPath expects
         ds.Flatten($"{CacheDirectory}1/");

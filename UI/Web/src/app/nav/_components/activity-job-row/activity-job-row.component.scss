@@ -61,6 +61,15 @@
   &.failed {
     background-color: var(--event-widget-error-dot-color);
   }
+
+  &.warning {
+    background-color: var(--event-widget-warning-dot-color);
+  }
+}
+
+.no-series .fa-triangle-exclamation {
+  padding-top: 0.125rem;
+  color: var(--event-widget-warning-dot-color);
 }
 
 .bars {
@@ -102,6 +111,20 @@
   line-height: 1.45;
   color: var(--event-widget-muted-text-color);
   word-wrap: break-word;
+}
+
+.missing-roots {
+  overflow-wrap: anywhere;
+
+  .fa-triangle-exclamation {
+    padding-top: 0.125rem;
+    color: var(--event-widget-action-icon-color);
+  }
+
+  .library-link {
+    font-size: inherit;
+    line-height: inherit;
+  }
 }
 
 .problem-files {

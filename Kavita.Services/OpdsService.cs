@@ -35,7 +35,6 @@ public class OpdsService(
     IUnitOfWork unitOfWork,
     ILocalizationService localizationService,
     ISeriesService seriesService,
-    IDownloadService downloadService,
     IDirectoryService directoryService,
     IReaderService readerService,
     IEntityNamingService namingService,
@@ -209,7 +208,8 @@ public class OpdsService(
     {
         var userId = UnpackRequest(request, out var apiKey, out var prefix, out _);
 
-        var filters = await unitOfWork.AppUserSmartFilterRepository.GetPagedDtosByUserIdAsync(userId, GetUserParams(request.PageNumber), ct);
+        var filters = await unitOfWork.AppUserSmartFilterRepository
+            .GetPagedDtosByUserIdAsync(userId, [FilterEntityType.Series, FilterEntityType.ReadingList], GetUserParams(request.PageNumber), ct);
         var feed = CreateFeed(await localizationService.TranslateAsync(userId, "smartFilters"), $"{apiKey}/smart-filters", apiKey, prefix);
         SetFeedId(feed, "smartFilters");
 
@@ -272,7 +272,7 @@ public class OpdsService(
     {
         var userId = UnpackRequest(request, out var apiKey, out var prefix, out var baseUrl);
 
-        var wantToReadSeries = await unitOfWork.SeriesRepository.GetWantToReadDtosForUserAsync(userId, GetUserParams(request.PageNumber), _seriesFilterV2Dto, ct);
+        var wantToReadSeries = await unitOfWork.SeriesRepository.GetWantToReadDtosForUserAsync(userId, GetUserParams(request.PageNumber), _seriesFilterV2Dto, ct: ct);
         var seriesMetadatas = await unitOfWork.SeriesRepository.GetSeriesMetadataForIdsAsync(wantToReadSeries.Select(s => s.Id), ct);
 
         var feed = CreateFeed(await localizationService.TranslateAsync(userId, "want-to-read"), $"{apiKey}/want-to-read", apiKey, prefix);
@@ -585,8 +585,8 @@ public class OpdsService(
         feed.Links.Add(CreateLink(FeedLinkRelation.Image, FeedLinkType.Image, $"{baseUrl}api/image/series-cover?seriesId={seriesId}&apiKey={apiKey}"));
 
 
-        // Check if there is reading progress or not, if so, inject a "continue-reading" item
-        if (request.Preferences.IncludeContinueFrom)
+        // Check if there is non completed reading progress or not, if so, inject a "continue-reading" item
+        if (request.Preferences.IncludeContinueFrom && series.PagesRead < series.Pages)
         {
             var anyUserProgress = await unitOfWork.AppUserProgressRepository
                 .AnyUserProgressForSeriesAsync(seriesId, userId, ct);
@@ -880,7 +880,7 @@ public class OpdsService(
                 var value = (string?)property.GetValue(obj);
                 if (!string.IsNullOrEmpty(value))
                 {
-                    property.SetValue(obj, RemoveInvalidXmlChars(value));
+                    property.SetValue(obj, value.RemoveInvalidXmlChars());
                 }
             }
             else if (property.PropertyType.IsClass) // Handle nested objects
@@ -899,33 +899,6 @@ public class OpdsService(
                 }
             }
         }
-    }
-
-    private static string RemoveInvalidXmlChars(string input)
-    {
-        if (string.IsNullOrEmpty(input)) return input;
-
-        var sb = new StringBuilder(input.Length);
-
-        for (var i = 0; i < input.Length; i++)
-        {
-            var c = input[i];
-            if (XmlConvert.IsXmlChar(c))
-            {
-                sb.Append(c);
-            }
-            else if (char.IsHighSurrogate(c) && i + 1 < input.Length)
-            {
-                var low = input[i + 1];
-                if (XmlConvert.IsXmlSurrogatePair(low, c))
-                {
-                    sb.Append(c).Append(low);
-                    i++;
-                }
-            }
-        }
-
-        return sb.ToString();
     }
 
 
@@ -1103,7 +1076,7 @@ public class OpdsService(
 
         var file = chapter.Files.First();
         // We know chapters can only contain files from the same format so this is fine
-        var fileType = downloadService.GetContentTypeFromFile(file.FilePath);
+        var fileType = DownloadService.GetContentTypeFromFile(file.FilePath);
         // This isn't really file, as it is wrong. But the filename isn't truly used by the api, see OpdsController.DownloadFile
         // So it's good enough
         var filename = Uri.EscapeDataString(Path.GetFileName(file.FilePath));
@@ -1204,7 +1177,7 @@ public class OpdsService(
 
         var file = chapter.Files.First();
         // We know chapters can only contain files from the same format so this is fine
-        var fileType = downloadService.GetContentTypeFromFile(file.FilePath);
+        var fileType = DownloadService.GetContentTypeFromFile(file.FilePath);
         // This isn't really file, as it is wrong. But the filename isn't truly used by the api, see OpdsController.DownloadFile
         // So it's good enough
         var filename = Uri.EscapeDataString(Path.GetFileName(file.FilePath));

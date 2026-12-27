@@ -11,6 +11,7 @@ using Kavita.Models.DTOs.Filtering.v2.Requests;
 using Kavita.Models.DTOs.KavitaPlus.ExternalMetadata;
 using Kavita.Models.DTOs.KavitaPlus.Metadata;
 using Kavita.Models.DTOs.KavitaPlus.Scrobble;
+using Kavita.Models.DTOs.Kobo;
 using Kavita.Models.DTOs.Scrobbling;
 using Kavita.Models.DTOs.Search;
 using Kavita.Models.DTOs.SeriesDetail;
@@ -66,6 +67,10 @@ public interface ISeriesRepository
     void Remove(IEnumerable<Series> series);
     Task<bool> DoesSeriesNameExistInLibraryAsync(string name, int libraryId, MangaFormat format, CancellationToken ct = default);
     /// <summary>
+    /// Whether the user can see at least one series, through their library access and age restriction
+    /// </summary>
+    Task<bool> HasAnySeriesForUserAsync(int userId, CancellationToken ct = default);
+    /// <summary>
     /// Does not add user information like progress, ratings, etc.
     /// </summary>
     /// <param name="userId"></param>
@@ -77,6 +82,7 @@ public interface ISeriesRepository
     /// <returns></returns>
     Task<SearchResultGroupDto> SearchSeriesAsync(int userId, bool isAdmin, IList<int> libraryIds, SearchDto dto, CancellationToken ct = default);
     Task<IEnumerable<Series>> GetSeriesForLibraryIdAsync(int libraryId, SeriesIncludes includes = SeriesIncludes.None, CancellationToken ct = default);
+    Task<IList<int>> GetSeriesIdsForLibraryIdAsync(int libraryId, CancellationToken ct = default);
     Task<SeriesDto?> GetSeriesDtoByIdAsync(int seriesId, int userId, CancellationToken ct = default);
     Task<Series?> GetSeriesByIdAsync(int seriesId, SeriesIncludes includes = SeriesIncludes.Volumes | SeriesIncludes.Metadata, CancellationToken ct = default);
     Task<IList<SeriesDto>> GetSeriesDtoByIdsAsync(IEnumerable<int> seriesIds, AppUser user, CancellationToken ct = default);
@@ -100,7 +106,8 @@ public interface ISeriesRepository
     Task<IEnumerable<SeriesDto>> GetSeriesForRelationKindAsync(int userId, int seriesId, RelationKind kind, CancellationToken ct = default);
     Task<SeriesDto?> GetSeriesForMangaFileAsync(int mangaFileId, int userId, CancellationToken ct = default);
     Task<SeriesDto?> GetSeriesForChapterAsync(int chapterId, int userId, CancellationToken ct = default);
-    Task<PagedList<SeriesDto>> GetWantToReadDtosForUserAsync(int userId, UserParams userParams, SeriesFilterV2Dto seriesFilter, CancellationToken ct = default);
+    Task<PagedList<SeriesDto>> GetWantToReadDtosForUserAsync(int userId, UserParams userParams, SeriesFilterV2Dto seriesFilter,
+        IList<SeriesFilterStatementDto>? restrictions = null, CancellationToken ct = default);
     Task<IList<Series>> GetWantToReadForUserAsync(int userId, CancellationToken ct = default);
     Task<bool> IsSeriesInWantToRead(int userId, int seriesId, CancellationToken ct = default);
     Task<IList<Series>> GetSeriesByFolderPathAsync(int libraryId, string folder, SeriesIncludes includes = SeriesIncludes.None, CancellationToken ct = default);
@@ -130,7 +137,8 @@ public interface ISeriesRepository
     Task<int> GetAverageUserRatingAsync(int seriesId, int userId, CancellationToken ct = default);
     Task RemoveFromOnDeckAsync(int seriesId, int userId, CancellationToken ct = default);
     Task ClearOnDeckRemovalAsync(int seriesId, int userId, CancellationToken ct = default);
-    Task<PagedList<SeriesDto>> GetSeriesDtoForLibraryIdAsync(int userId, UserParams userParams, SeriesFilterV2Dto seriesFilterDto, QueryContext queryContext = QueryContext.None, CancellationToken ct = default);
+    Task<PagedList<SeriesDto>> GetSeriesDtoForLibraryIdAsync(int userId, UserParams userParams, SeriesFilterV2Dto seriesFilterDto, QueryContext queryContext = QueryContext.None,
+        IList<SeriesFilterStatementDto>? restrictions = null, CancellationToken ct = default);
     /// <summary>
     /// All Series entities currently matching a given filter, scoped to what the user can access.
     /// Used to materialize the membership of a local Smart Collection.
@@ -143,7 +151,7 @@ public interface ISeriesRepository
     /// <param name="seriesId"></param>
     /// <param name="ct"></param>
     Task<MetadataProvider?> GetEffectiveMetadataProviderAsync(int seriesId, CancellationToken ct = default);
-    Task<Series?> MatchSeriesAsync(ExternalSeriesDetailDto externalSeries, CancellationToken ct = default);
+    Task<Series?> MatchSeriesAsync(int userId, ExternalSeriesDetailDto externalSeries, CancellationToken ct = default);
     Task<List<Series>> GetSeriesForReadStatusTransitionRuleAsync(int userId, ReadStatusTransitionRule rule, bool requireUnReadChapters, CancellationToken ct);
     /// <summary>
     /// Returns the total amount of chapters, if all chapters in the series are specials
@@ -154,4 +162,5 @@ public interface ISeriesRepository
     Task<int?> GetChapterCountIfAllSpecials(int seriesId, CancellationToken ct = default);
     Task<int> GetNonSpecialChapterCountAsync(int seriesId, CancellationToken ct = default);
     Task<ColorScapeDto?> GetColorScapeAsync(int seriesId, CancellationToken ct = default);
+    Task<List<KoboReviewDto>> GetKoboExternalReviewsAsync(int seriesId, CancellationToken ct = default);
 }

@@ -28,6 +28,11 @@ import {MessageEventCode} from "../../_models/events/core/message-event-code";
 import {KepubifyCheckedBody} from "../../_models/events/bodies/kepubify-checked-body";
 import {MessageHubService} from "../../_services/message-hub.service";
 import {NgbTooltip} from "@ng-bootstrap/ng-bootstrap";
+import {ModalService} from "../../_services/modal.service";
+import {SettingButtonComponent} from "../../settings/_components/setting-button/setting-button.component";
+import {
+  EditKoboSettingsModalComponent
+} from "../../user-settings/manage-kobo/_components/edit-kobo-settings-modal/edit-kobo-settings-modal.component";
 
 const ValidIpAddress = /^(\s*((([12]?\d{1,2}\.){3}[12]?\d{1,2})|(([\da-f]{0,4}\:){0,7}([\da-f]{0,4})))\s*\,)*\s*((([12]?\d{1,2}\.){3}[12]?\d{1,2})|(([\da-f]{0,4}\:){0,7}([\da-f]{0,4})))\s*$/i;
 
@@ -57,7 +62,7 @@ interface FormModel {
     templateUrl: './manage-settings.component.html',
     styleUrls: ['./manage-settings.component.scss'],
     changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslocoModule, SettingItemComponent, SettingSwitchComponent, DefaultValuePipe, EnterBlurDirective, LogLevelPipe, ValidationErrorsComponent, FormFieldDirective, FormField, KepubifyCheckStatusPipe, KepubifyOffReasonPipe, KepubifySourcePipe, NgbTooltip]
+  imports: [TranslocoModule, SettingItemComponent, SettingSwitchComponent, DefaultValuePipe, EnterBlurDirective, LogLevelPipe, ValidationErrorsComponent, FormFieldDirective, FormField, KepubifyCheckStatusPipe, KepubifyOffReasonPipe, KepubifySourcePipe, NgbTooltip, SettingButtonComponent]
 })
 export class ManageSettingsComponent implements OnInit {
 
@@ -68,6 +73,7 @@ export class ManageSettingsComponent implements OnInit {
   private readonly confirmService = inject(ConfirmService);
   private readonly messageHub = inject(MessageHubService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly modalService = inject(ModalService);
 
   protected readonly WikiLink = WikiLink;
 
@@ -105,12 +111,12 @@ export class ManageSettingsComponent implements OnInit {
     pattern(path.baseUrl, /^(\/[\w-]+)*\/$/);
     required(path.totalBackups);
     min(path.totalBackups, 1);
-    max(path.totalBackups, 30);
+    max(path.totalBackups, 50);
     required(path.cacheSize);
     min(path.cacheSize, 50);
     required(path.totalLogs);
     min(path.totalLogs, 1);
-    max(path.totalLogs, 30);
+    max(path.totalLogs, 50);
     url(path.hostName, { requireTls: false });
   });
 
@@ -184,6 +190,14 @@ export class ManageSettingsComponent implements OnInit {
     });
 
     this.settingsService.getKepubifyStatus().subscribe(status => this.applyKepubifyStatus(status));
+  }
+
+  protected openKoboDefaults() {
+    this.settingsService.getKoboDefaults().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(defaults => {
+      const ref = this.modalService.open(EditKoboSettingsModalComponent, {size: 'lg'});
+      ref.setInput('isAdminMode', true);
+      ref.setInput('defaults', defaults);
+    });
   }
 
   toggleKepubify(enabled: boolean) {

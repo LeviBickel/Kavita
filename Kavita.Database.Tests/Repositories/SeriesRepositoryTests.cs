@@ -8,6 +8,7 @@ using Kavita.Models.Builders;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
 using Kavita.Models.Entities.Metadata;
+using Kavita.Models.Entities.User;
 using Kavita.Models.Parser;
 using Kavita.Services.Builders;
 using Xunit;
@@ -363,7 +364,7 @@ public class SeriesRepositoryTests(ITestOutputHelper testOutputHelper) : Abstrac
             SeriesInFolder("Higurashi", Root + "Higurashi", Root + "Higurashi"),
             SeriesInFolder("Higurashi Arc 1", Root + "Higurashi", Root + "Higurashi/Arc 1"));
 
-        var series = await unitOfWork.SeriesRepository.GetSeriesThatContainsLowestFolderPathAsync(library.Id, Root + @"Higurashi\Arc 1\Vol. 1");
+        var series = await unitOfWork.SeriesRepository.GetSeriesThatContainsLowestFolderPathAsync(library.Id, Root + "Higurashi/Arc 1/Vol. 1");
 
         Assert.Equal(["Higurashi Arc 1"], series.Select(s => s.Name));
     }
@@ -402,7 +403,7 @@ public class SeriesRepositoryTests(ITestOutputHelper testOutputHelper) : Abstrac
             SeriesInFolder("Higurashi Arc 1", Root + "Higurashi", Root + "Higurashi/Arc 1"));
 
         Assert.Single(await unitOfWork.SeriesRepository.GetSeriesByFolderPathAsync(library.Id, Root + "Higurashi"));
-        Assert.Single(await unitOfWork.SeriesRepository.GetSeriesByFolderPathAsync(library.Id, Root + @"Higurashi\Arc 1"));
+        Assert.Single(await unitOfWork.SeriesRepository.GetSeriesByFolderPathAsync(library.Id, Root + "Higurashi/Arc 1"));
         Assert.Empty(await unitOfWork.SeriesRepository.GetSeriesByFolderPathAsync(library.Id, Root + "Higurashi/Arc 2"));
     }
 
@@ -417,6 +418,55 @@ public class SeriesRepositoryTests(ITestOutputHelper testOutputHelper) : Abstrac
         var series = await unitOfWork.SeriesRepository.GetSeriesByFolderPathAsync(library.Id, Root + "Other/Cooking");
 
         Assert.Equal(2, series.Count);
+    }
+
+    #endregion
+
+    #region HasAnySeriesForUserAsync
+
+    [Fact]
+    public async Task HasAnySeriesForUser_AgeRestrictedOnly_ReturnsFalse()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var library = new LibraryBuilder("Manga")
+            .WithSeries(new SeriesBuilder("Mature Series")
+                .WithMetadata(new SeriesMetadataBuilder().WithAgeRating(AgeRating.Mature).Build())
+                .Build())
+            .Build();
+        var user = new AppUserBuilder("eva", "eva@example.com").Build();
+        user.AgeRestriction = AgeRating.Teen;
+        user.Libraries.Add(library);
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        Assert.False(await unitOfWork.SeriesRepository.HasAnySeriesForUserAsync(user.Id));
+
+        library.Series.Add(new SeriesBuilder("Teen Series")
+            .WithMetadata(new SeriesMetadataBuilder().WithAgeRating(AgeRating.Teen).Build())
+            .Build());
+        await context.SaveChangesAsync();
+
+        Assert.True(await unitOfWork.SeriesRepository.HasAnySeriesForUserAsync(user.Id));
+    }
+
+    [Fact]
+    public async Task HasAnySeriesForUser_NoLibraryAccess_ReturnsFalse()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var hidden = new LibraryBuilder("Hidden").WithSeries(new SeriesBuilder("Hidden Series").Build()).Build();
+        var granted = new LibraryBuilder("Granted").Build();
+        var user = new AppUserBuilder("mila", "mila@example.com").Build();
+        user.Libraries.Add(granted);
+        context.Library.Add(hidden);
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        Assert.False(await unitOfWork.SeriesRepository.HasAnySeriesForUserAsync(user.Id));
+
+        granted.Series.Add(new SeriesBuilder("Granted Series").Build());
+        await context.SaveChangesAsync();
+
+        Assert.True(await unitOfWork.SeriesRepository.HasAnySeriesForUserAsync(user.Id));
     }
 
     #endregion

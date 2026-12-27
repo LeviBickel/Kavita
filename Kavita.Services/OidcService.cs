@@ -61,11 +61,38 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
     public static readonly List<string> DefaultScopes = ["openid", "profile", "offline_access", "roles", "email"];
 
     private const AppUserIncludes DefaultUserIncludes = AppUserIncludes.UserPreferences | AppUserIncludes.SideNavStreams | AppUserIncludes.AuthKeys;
-    private static readonly ConcurrentDictionary<string, bool> RefreshInProgress = new();
+
+    private static readonly ConcurrentDictionary<string, Lazy<Task<TokenRefreshResult>>> RefreshInProgress = new();
+    private static readonly ConcurrentDictionary<string, TokenRefreshResult> RecentRefreshes = new();
     private static readonly ConcurrentDictionary<string, DateTimeOffset> LastFailedRefresh = new();
+
+    private static readonly TimeSpan RefreshRetryDelay = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan RefreshGracePeriod = TimeSpan.FromSeconds(60);
+
+    private const string InvalidGrantError = "invalid_grant";
+
+    public static bool CanLogin(IEnumerable<string> roles)
+    {
+        return roles.Any(r => r.Equals(PolicyConstants.LoginRole, StringComparison.OrdinalIgnoreCase) ||
+                              r.Equals(PolicyConstants.AdminRole, StringComparison.OrdinalIgnoreCase));
+    }
 
     public async Task<AppUser?> LoginOrCreate(HttpRequest request, ClaimsPrincipal principal,
         CancellationToken ct = default)
+    {
+        var user = await FindOrCreateUser(request, principal, ct);
+        if (user == null) return null;
+
+        if (!CanLogin(await userManager.GetRolesAsync(user)))
+        {
+            logger.LogInformation("User {UserId} tried to log in via OIDC, but does not have the Login role", user.Id);
+            throw new KavitaException("errors.oidc.disabled-account");
+        }
+
+        return user;
+    }
+
+    private async Task<AppUser?> FindOrCreateUser(HttpRequest request, ClaimsPrincipal principal, CancellationToken ct)
     {
         var settings = (await unitOfWork.SettingsRepository.GetSettingsDtoAsync(ct)).OidcConfig;
 
@@ -121,8 +148,8 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
     {
         if (ctx.Principal == null) return null;
 
-        var user = await unitOfWork.UserRepository.GetUserByIdAsync(ctx.Principal.GetUserId(), DefaultUserIncludes, ct) ?? throw new UnauthorizedAccessException();
-        var key = ctx.Principal.GetUsername();
+        var user = await unitOfWork.UserRepository.GetUserByIdAsync(ctx.Principal.GetUserId(), DefaultUserIncludes, ct);
+        if (user == null) return null;
 
         var refreshToken = ctx.Properties.GetTokenValue(RefreshToken);
         if (string.IsNullOrEmpty(refreshToken)) return user;
@@ -130,49 +157,164 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
         var expiresAt = ctx.Properties.GetTokenValue(ExpiresAt);
         if (string.IsNullOrEmpty(expiresAt)) return user;
 
-        // Do not spam refresh if it failed
-        if (LastFailedRefresh.TryGetValue(key, out var time) && time.AddMinutes(30) < DateTimeOffset.UtcNow) return user;
-
         var tokenExpiry = DateTimeOffset.ParseExact(expiresAt, "o", CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
         if (tokenExpiry >= DateTimeOffset.UtcNow.AddSeconds(30)) return user;
 
-        // Ensure we're not refreshing twice
-        if (!RefreshInProgress.TryAdd(key, true)) return user;
+        // An earlier request already refreshed for this token
+        if (RecentRefreshes.TryGetValue(refreshToken, out var recent) && !recent.IsStale)
+        {
+            if (recent.Outcome == TokenRefreshOutcome.Rejected) return null;
 
+            SetPropertiesAndRenew(ctx, recent);
+            return user;
+        }
+
+        // Do not spam refresh if it recently failed
+        if (LastFailedRefresh.TryGetValue(refreshToken, out var lastFailure) &&
+            lastFailure.Add(RefreshRetryDelay) > DateTimeOffset.UtcNow)
+        {
+            return user;
+        }
+
+        var settings = (await unitOfWork.SettingsRepository.GetSettingsDtoAsync(ct)).OidcConfig;
+
+        // Start a new refresh for this token, otherwise piggyback on the existing one
+        var ownRefresh = new Lazy<Task<TokenRefreshResult>>(() => RedeemRefreshToken(settings, refreshToken, user.Id));
+        var sharedRefresh = RefreshInProgress.GetOrAdd(refreshToken, ownRefresh);
+        var isOwner = ReferenceEquals(ownRefresh, sharedRefresh);
+
+        TokenRefreshResult result;
         try
         {
-            var settings = (await unitOfWork.SettingsRepository.GetSettingsDtoAsync(ct)).OidcConfig;
-
-            var tokenResponse = await RefreshTokenAsync(settings, refreshToken);
-            if (tokenResponse == null || !string.IsNullOrEmpty(tokenResponse.Error))
-            {
-                logger.LogTrace("Failed to refresh token : {Error} - {Description}", tokenResponse?.Error, tokenResponse?.ErrorDescription);
-                LastFailedRefresh.TryAdd(key, DateTimeOffset.UtcNow);
-                return user;
-            }
-
-            var newExpiresAt = DateTimeOffset.UtcNow.AddSeconds(double.Parse(tokenResponse.ExpiresIn));
-            ctx.Properties.UpdateTokenValue(ExpiresAt, newExpiresAt.ToString("o"));
-            ctx.Properties.UpdateTokenValue(RefreshToken, tokenResponse.RefreshToken);
-            ctx.Properties.UpdateTokenValue(IdToken, tokenResponse.IdToken);
-            ctx.ShouldRenew = true;
-
-            if (string.IsNullOrEmpty(tokenResponse.IdToken))
-            {
-                logger.LogTrace("The OIDC provider did not return an id token in the refresh response, continuous sync is not supported");
-                return user;
-            }
-
-            await SyncUserSettings(ctx, settings, tokenResponse.IdToken, user);
-            logger.LogTrace("Automatically refreshed token for user {UserId}", ctx.Principal?.GetUserId());
+            result = await sharedRefresh.Value;
         }
         finally
         {
-            RefreshInProgress.TryRemove(key, out _);
-            LastFailedRefresh.TryRemove(key, out _);
+            if (isOwner)
+            {
+                RefreshInProgress.TryRemove(new KeyValuePair<string, Lazy<Task<TokenRefreshResult>>>(refreshToken, ownRefresh));
+            }
         }
 
+        switch (result.Outcome)
+        {
+            case TokenRefreshOutcome.Rejected:
+                return null;
+            case TokenRefreshOutcome.Failed:
+                return user;
+        }
+
+        SetPropertiesAndRenew(ctx, result);
+
+        // Only the original refresh should sync
+        if (!isOwner)
+        {
+            return user;
+        }
+
+        if (string.IsNullOrEmpty(result.IdToken))
+        {
+            logger.LogTrace("The OIDC provider did not return an id token in the refresh response, continuous sync is not supported");
+            return user;
+        }
+
+        if (!await SyncUserSettings(ctx, settings, result.IdToken, user))
+        {
+            RecentRefreshes[refreshToken] = TokenRefreshResult.Rejected();
+            return null;
+        }
+
+        logger.LogTrace("Automatically refreshed token for user {UserId}", ctx.Principal?.GetUserId());
+
         return user;
+    }
+
+    private async Task<TokenRefreshResult> RedeemRefreshToken(OidcConfigDto settings, string refreshToken, int userId)
+    {
+        PruneRefreshState();
+
+        var tokenResponse = await RefreshTokenAsync(settings, refreshToken);
+        if (tokenResponse?.Error == InvalidGrantError)
+        {
+            logger.LogInformation("OIDC provider rejected the refresh token for user {UserId}, ending session: {Description}",
+                userId, tokenResponse.ErrorDescription);
+
+            LastFailedRefresh.TryRemove(refreshToken, out _);
+
+            var rejected = TokenRefreshResult.Rejected();
+            RecentRefreshes[refreshToken] = rejected;
+
+            return rejected;
+        }
+
+        if (tokenResponse == null || !string.IsNullOrEmpty(tokenResponse.Error) || string.IsNullOrEmpty(tokenResponse.ExpiresIn))
+        {
+            logger.LogTrace("Failed to refresh token : {Error} - {Description}", tokenResponse?.Error, tokenResponse?.ErrorDescription);
+            LastFailedRefresh[refreshToken] = DateTimeOffset.UtcNow;
+
+            return TokenRefreshResult.Failed();
+        }
+
+        LastFailedRefresh.TryRemove(refreshToken, out _);
+
+        var result = TokenRefreshResult.Success(
+            DateTimeOffset.UtcNow.AddSeconds(double.Parse(tokenResponse.ExpiresIn, CultureInfo.InvariantCulture)).ToString("o"),
+            string.IsNullOrEmpty(tokenResponse.RefreshToken) ? refreshToken : tokenResponse.RefreshToken,
+            tokenResponse.IdToken);
+
+        RecentRefreshes[refreshToken] = result;
+
+        return result;
+    }
+
+    private static void SetPropertiesAndRenew(CookieValidatePrincipalContext ctx, TokenRefreshResult result)
+    {
+        ctx.Properties.UpdateTokenValue(ExpiresAt, result.ExpiresAt!);
+        ctx.Properties.UpdateTokenValue(RefreshToken, result.RefreshToken!);
+
+        if (!string.IsNullOrEmpty(result.IdToken))
+        {
+            ctx.Properties.UpdateTokenValue(IdToken, result.IdToken);
+        }
+
+        ctx.ShouldRenew = true;
+    }
+
+    private static void PruneRefreshState()
+    {
+        foreach (var (token, result) in RecentRefreshes)
+        {
+            if (result.IsStale)
+            {
+                RecentRefreshes.TryRemove(new KeyValuePair<string, TokenRefreshResult>(token, result));
+            }
+        }
+
+        var failureCutoff = DateTimeOffset.UtcNow - RefreshRetryDelay;
+        foreach (var (token, failedAt) in LastFailedRefresh)
+        {
+            if (failedAt < failureCutoff)
+            {
+                LastFailedRefresh.TryRemove(new KeyValuePair<string, DateTimeOffset>(token, failedAt));
+            }
+        }
+    }
+
+    private enum TokenRefreshOutcome
+    {
+        Success,
+        Rejected,
+        Failed,
+    }
+
+    private sealed record TokenRefreshResult(TokenRefreshOutcome Outcome, string? ExpiresAt, string? RefreshToken, string? IdToken)
+    {
+        private DateTimeOffset CompletedAt { get; } = DateTimeOffset.UtcNow;
+        public bool IsStale => CompletedAt.Add(RefreshGracePeriod) < DateTimeOffset.UtcNow;
+
+        public static TokenRefreshResult Success(string expiresAt, string refreshToken, string? idToken) => new(TokenRefreshOutcome.Success, expiresAt, refreshToken, idToken);
+        public static TokenRefreshResult Rejected() => new(TokenRefreshOutcome.Rejected, null, null, null);
+        public static TokenRefreshResult Failed() => new(TokenRefreshOutcome.Failed, null, null, null);
     }
 
     public async Task ClearOidcIds(CancellationToken ct = default)
@@ -342,10 +484,9 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
     /// <param name="settings"></param>
     /// <param name="idToken"></param>
     /// <param name="user"></param>
-    /// <exception cref="UnauthorizedAccessException">If syncing fails</exception>
-    private async Task SyncUserSettings(CookieValidatePrincipalContext ctx, OidcConfigDto settings, string idToken, AppUser user)
+    private async Task<bool> SyncUserSettings(CookieValidatePrincipalContext ctx, OidcConfigDto settings, string idToken, AppUser user)
     {
-        if (!settings.SyncUserSettings || user.IdentityProvider != IdentityProvider.OpenIdConnect) return;
+        if (!settings.SyncUserSettings || user.IdentityProvider != IdentityProvider.OpenIdConnect) return true;
 
         try
         {
@@ -354,13 +495,35 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
             {
                 throw new KavitaException("errors.oidc.no-account");
             }
+
             await SyncUserSettings(ctx.HttpContext.Request, settings, newPrincipal, user);
+
+            return true;
         }
-        catch (KavitaException ex)
+        catch (KavitaException ex) when (IsSyncRejection(ex))
         {
-            logger.LogError(ex, "Failed to sync user after token refresh");
-            throw new UnauthorizedAccessException(ex.Message);
+            logger.LogError(ex, "OIDC rejected user {UserId} while syncing after token refresh, ending session", user.Id);
+            return false;
         }
+        catch (SecurityTokenException ex)
+        {
+            logger.LogError(ex, "Id token for user {UserId} failed validation after token refresh, ending session. This is most likely an issue with your idp", user.Id);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to sync user {UserId} after token refresh, keeping the session and retrying on next refresh", user.Id);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The public <see cref="SyncUserSettings(HttpRequest, OidcConfigDto, ClaimsPrincipal, AppUser)"/> wraps every failure in
+    /// <c>errors.oidc.syncing-user</c>. Only a wrapped <see cref="KavitaException"/>, or one thrown directly, is a rejection
+    /// </summary>
+    internal static bool IsSyncRejection(KavitaException ex)
+    {
+        return ex.InnerException is null or KavitaException;
     }
 
     /// <summary>
@@ -613,8 +776,7 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
     /// </summary>
     /// <param name="dto"></param>
     /// <param name="refreshToken"></param>
-    /// <returns></returns>
-    /// <exception cref="InvalidOperationException"></exception>
+    /// <returns>The token endpoint's answer, or null on request/parse failure</returns>
     private async Task<OpenIdConnectMessage?> RefreshTokenAsync(OidcConfigDto dto, string refreshToken)
     {
         if (configurationManager == null)
@@ -622,22 +784,30 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
             return null; // never happens failsafe
         }
 
-        var discoveryDocument = await configurationManager.GetConfigurationAsync();
-
-        var msg = new
+        try
         {
-            grant_type = RefreshToken,
-            refresh_token = refreshToken,
-            client_id = dto.ClientId,
-            client_secret = dto.Secret,
-        };
+            var discoveryDocument = await configurationManager.GetConfigurationAsync();
 
-        var json = await discoveryDocument.TokenEndpoint
-            .AllowAnyHttpStatus()
-            .PostUrlEncodedAsync(msg)
-            .ReceiveString();
+            var msg = new
+            {
+                grant_type = RefreshToken,
+                refresh_token = refreshToken,
+                client_id = dto.ClientId,
+                client_secret = dto.Secret,
+            };
 
-        return new OpenIdConnectMessage(json);
+            var json = await discoveryDocument.TokenEndpoint
+                .AllowAnyHttpStatus()
+                .PostUrlEncodedAsync(msg)
+                .ReceiveString();
+
+            return new OpenIdConnectMessage(json);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to reach the OIDC token endpoint to refresh a token");
+            return null;
+        }
     }
 
     /// <summary>
@@ -656,6 +826,22 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
 
         var discoveryDocument = await configurationManager.GetConfigurationAsync();
 
+        try
+        {
+            return ValidateIdToken(dto, idToken, discoveryDocument);
+        }
+        catch (SecurityTokenSignatureKeyNotFoundException)
+        {
+            // Retry once in case of key rotations
+            configurationManager.RequestRefresh();
+            discoveryDocument = await configurationManager.GetConfigurationAsync();
+
+            return ValidateIdToken(dto, idToken, discoveryDocument);
+        }
+    }
+
+    private static ClaimsPrincipal ValidateIdToken(OidcConfigDto dto, string idToken, OpenIdConnectConfiguration discoveryDocument)
+    {
         var tokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = discoveryDocument.Issuer,
@@ -693,9 +879,11 @@ public class OidcService(ILogger<OidcService> logger, UserManager<AppUser> userM
         var roles = await userManager.GetRolesAsync(user);
         claims.AddRange(roles.Select(role => new Claim(ClaimTypes.Role, role)));
 
-        if (includeOriginalClaims)
+        if (includeOriginalClaims && principal != null)
         {
-            claims.AddRange(principal?.Claims ?? []);
+            // Don't copy exisitng claims
+            var reservedTypes = claims.Select(c => c.Type).ToHashSet();
+            claims.AddRange(principal.Claims.Where(c => !reservedTypes.Contains(c.Type) && c.Type != ClaimTypes.Role));
         }
 
         return claims;

@@ -9,6 +9,7 @@ using Kavita.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
+using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 
@@ -18,6 +19,10 @@ public class OpenIdConnectEventsHelper: OpenIdConnectEvents
 {
     private const string ApiPrefix = "/api";
     private const string HubsPrefix = "/hubs";
+    private const string GenericError = "errors.oidc.generic";
+    private const string OidcErrorPrefix = "errors.oidc.";
+    private const string InvalidTokenError = "errors.oidc.invalid-token";
+    private const string SigningKeyInvalidError = "errors.oidc.signing-key-invalid";
 
     private readonly string _baseUrl;
     private readonly bool _isDevelopment;
@@ -41,7 +46,7 @@ public class OpenIdConnectEventsHelper: OpenIdConnectEvents
             return Task.CompletedTask;
 
         Log.Error(ctx.Failure, "Encountered an exception while communicating with the idp");
-        ctx.Response.Redirect(_baseUrl + "login?skipAutoLogin=true&error=" + Uri.EscapeDataString(ctx.Failure.Message));
+        RedirectToLoginWithError(ctx.Response, GenericError);
         ctx.HandleResponse();
 
         return Task.CompletedTask;
@@ -78,10 +83,38 @@ public class OpenIdConnectEventsHelper: OpenIdConnectEvents
 
     private Task HandleAuthenticationFailure(AuthenticationFailedContext ctx)
     {
-        ctx.Response.Redirect(_baseUrl + "login?skipAutoLogin=true&error=" + Uri.EscapeDataString(ctx.Exception.Message));
+        var errorKey = TranslateException(ctx.Exception);
+
+        Log.Error(ctx.Exception, "OIDC authentication failed");
+        RedirectToLoginWithError(ctx.Response, errorKey ?? GenericError);
+
         ctx.HandleResponse();
 
         return Task.CompletedTask;
+    }
+
+    private static string? TranslateException(Exception? exception)
+    {
+        string? key = null;
+        for (var ex = exception; ex != null; ex = ex.InnerException)
+        {
+            if (ex is SecurityTokenInvalidSigningKeyException)
+            {
+                return SigningKeyInvalidError;
+            }
+
+            if (ex is SecurityTokenException)
+            {
+                // Don't return as SecurityTokenInvalidSigningKeyException is SecurityTokenException
+                key = InvalidTokenError;
+            }
+            else if (ex is KavitaException)
+            {
+                return ex.Message.StartsWith(OidcErrorPrefix) ? ex.Message : key;
+            }
+        }
+
+        return key;
     }
 
     private static Task HandleUserInformationReceived(UserInformationReceivedContext ctx)
@@ -121,9 +154,14 @@ public class OpenIdConnectEventsHelper: OpenIdConnectEvents
         catch (KavitaException ex)
         {
             Log.Error(ex, "An exception occured during initial OIDC flow");
-            ctx.Response.Redirect(_baseUrl + "login?skipAutoLogin=true&error=" + Uri.EscapeDataString(ex.Message));
+            RedirectToLoginWithError(ctx.Response, ex.Message.StartsWith(OidcErrorPrefix) ? ex.Message : GenericError);
             ctx.HandleResponse();
         }
+    }
+
+    private void RedirectToLoginWithError(HttpResponse response, string errorKey)
+    {
+        response.Redirect(_baseUrl + "login?skipAutoLogin=true&error=" + Uri.EscapeDataString(errorKey));
     }
 
     /// <summary>

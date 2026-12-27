@@ -4,11 +4,20 @@ using Kavita.Common.Extensions;
 using Kavita.Database;
 using Kavita.Database.Tests;
 using Kavita.Models.Entities;
+using Kavita.Models.Builders;
 using Kavita.Models.Entities.Enums;
+using Kavita.Models.Entities.Enums.KavitaPlus;
+using Kavita.Models.Entities.History;
+using Kavita.Models.Entities.Progress;
+using Kavita.Models.Entities.ReadingLists;
+using Kavita.Models.Entities.Scrobble;
+using Kavita.Models.Entities.User;
 using Kavita.Models.Metadata;
 using Kavita.Models.Parser;
+using Kavita.Services.Builders;
 using Kavita.Services.Scanner;
 using Kavita.Services.Tests.Helpers;
+using Microsoft.EntityFrameworkCore;
 using Xunit.Abstractions;
 
 namespace Kavita.Services.Tests;
@@ -98,6 +107,35 @@ public class ScannerServiceTests: AbstractDbTest
         Assert.Equal(3, postLib.Series.First().Volumes.Count);
 
         // TODO: Trigger a deletion of ch 10
+    }
+
+    /// <summary>
+    /// https://github.com/Kareadita/Kavita/issues/3410
+    /// </summary>
+    [Fact]
+    public async Task ScanLibrary_LooseImageChapterFolders_OneSeriesPerSeriesFolder()
+    {
+        var (unitOfWork, _, _) = await CreateDatabase();
+        var scannerHelper = new ScannerHelper(unitOfWork, _testOutputHelper);
+
+        const string testcase = "Loose Image Chapter Folders - Manga.json";
+        var library = await scannerHelper.GenerateScannerData(testcase);
+        var scanner = scannerHelper.CreateServices();
+        await scanner.ScanLibrary(library.Id);
+        var postLib = await unitOfWork.LibraryRepository.GetLibraryForIdAsync(library.Id, LibraryIncludes.Series);
+
+        Assert.NotNull(postLib);
+
+        var expected = new[]
+        {
+            "Soul Eater", "Pokémon Adventures", "Persona 3", "To Your Eternity", "Mob Psycho 100 - Reigen",
+            "Attack on Titan", "Kill la Kill", "Another 0", "Yu-Gi-Oh!", "Rurouni Kenshin", "Saint Seiya - Saintia Sho",
+            "Undead Unluck", "Spy x Family", "Magi", "D.Gray-Man", "High School of the Dead", "Shaman King", "Devilman",
+            "Dragon Ball", "Yaiba", "Hero Organization"
+        };
+
+        var actual = postLib.Series.Select(s => s.Name).OrderBy(n => n).ToList();
+        Assert.Equal(expected.OrderBy(n => n).ToList(), actual);
     }
 
     /// <summary>
@@ -1347,6 +1385,137 @@ public class ScannerServiceTests: AbstractDbTest
     }
 
     /// <summary>
+    /// https://github.com/Kareadita/Kavita/issues/5135
+    /// </summary>
+    [Fact]
+    public async Task ScanLibrary_LooseChaptersReparsedIntoExistingVolumes_NonForcedScanKeepsFiles()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var scannerHelper = new ScannerHelper(unitOfWork, _testOutputHelper);
+        var (library, tomeFiles) = await SeedLooseChaptersFromV0914(scannerHelper, context);
+        var scanner = scannerHelper.CreateServices();
+
+        // Normal scan, no changes (File change older than scan time)
+        await scanner.ScanLibrary(library.Id);
+        context.ChangeTracker.Clear();
+
+        var files = await GetSeriesXFiles(context);
+        Assert.Equal(6, files.Count);
+
+        // Update tome file content
+        foreach (var tome in tomeFiles)
+        {
+            File.SetLastWriteTime(tome, DateTime.Now);
+        }
+
+        await scanner.ScanLibrary(library.Id);
+        context.ChangeTracker.Clear();
+
+        files = await GetSeriesXFiles(context);
+        Assert.Equal(6, files.Count);
+        AssertTomeFilesInVolumes(files, tomeFiles);
+
+        // Force scan brings them back
+        await scanner.ScanLibrary(library.Id, forceUpdate: true);
+        context.ChangeTracker.Clear();
+
+        files = await GetSeriesXFiles(context);
+        Assert.Equal(6, files.Count);
+        AssertTomeFilesInVolumes(files, tomeFiles);
+    }
+
+    [Fact]
+    public async Task ScanLibrary_LooseChaptersReparsedIntoExistingVolumes_ForcedScanKeepsFiles()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var scannerHelper = new ScannerHelper(unitOfWork, _testOutputHelper);
+        var (library, tomeFiles) = await SeedLooseChaptersFromV0914(scannerHelper, context);
+        var scanner = scannerHelper.CreateServices();
+
+        await scanner.ScanLibrary(library.Id, forceUpdate: true);
+        context.ChangeTracker.Clear();
+
+        var files = await GetSeriesXFiles(context);
+        Assert.Equal(6, files.Count);
+        AssertTomeFilesInVolumes(files, tomeFiles);
+    }
+
+    private static async Task<(Library Library, List<string> TomeFiles)> SeedLooseChaptersFromV0914(
+        ScannerHelper scannerHelper, DataContext context)
+    {
+        const string testcase = "Loose Chapters Reparsed Into Existing Volumes - Manga.json";
+        var library = await scannerHelper.GenerateScannerData(testcase);
+
+        var root = library.Folders.First().Path;
+        var volumeFolder = Path.Join(root, "Series X");
+        var tomeFolder = Path.Join(root, "Series X Complete (01-03) [Group] CBR FR");
+        var tomeFiles = Enumerable.Range(1, 3)
+            .Select(n => Path.Join(tomeFolder, $"Series X [Group] - Tome #0{n} - [V3].cbr"))
+            .ToList();
+
+        var series = new SeriesBuilder("Series X")
+            .WithFormat(MangaFormat.Archive)
+            .WithLibraryId(library.Id)
+            .Build();
+        series.FolderPath = volumeFolder;
+        series.UpdateLastFolderScanned(DateTime.Now);
+
+        for (var n = 1; n <= 3; n++)
+        {
+            series.Volumes.Add(new VolumeBuilder($"{n}")
+                .WithChapter(new ChapterBuilder(Parser.DefaultChapter)
+                    .WithFile(LegacyFile(Path.Join(volumeFolder, $"Series X Vol {n}.cbz")))
+                    .Build())
+                .Build());
+        }
+
+        var looseVolume = new VolumeBuilder(Parser.LooseLeafVolume).Build();
+        for (var n = 1; n <= 3; n++)
+        {
+            looseVolume.Chapters.Add(new ChapterBuilder($"{n}")
+                .WithFile(LegacyFile(tomeFiles[n - 1]))
+                .Build());
+        }
+        series.Volumes.Add(looseVolume);
+
+        context.Series.Add(series);
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        return (library, tomeFiles);
+
+        // Before v0.9.2 files had no stored write time
+        static MangaFile LegacyFile(string path)
+        {
+            var file = new MangaFileBuilder(path, MangaFormat.Archive)
+                .WithExtension(Path.GetExtension(path))
+                .WithBytes(new FileInfo(path).Length)
+                .Build();
+
+            file.FileLastWriteTimeUtc = null;
+
+            return file;
+        }
+    }
+
+    private static Task<List<MangaFile>> GetSeriesXFiles(DataContext context) => context.MangaFile
+        .Include(f => f.Chapter).ThenInclude(c => c.Volume)
+        .Where(f => f.Chapter.Volume.Series.Name == "Series X")
+        .AsNoTracking()
+        .ToListAsync();
+
+    private static void AssertTomeFilesInVolumes(List<MangaFile> files, List<string> tomeFiles)
+    {
+        Assert.DoesNotContain(files, f => f.Chapter.Volume.LookupName == Parser.LooseLeafVolume);
+        for (var n = 1; n <= 3; n++)
+        {
+            var tomePath = Parser.NormalizePath(tomeFiles[n - 1]);
+            var tome = files.Single(f => Parser.NormalizePath(f.FilePath) == tomePath);
+            Assert.Equal($"{n}", tome.Chapter.Volume.LookupName);
+        }
+    }
+
+    /// <summary>
     /// Ensure when Kavita scans, the sort order of chapters is correct
     /// </summary>
     [Fact]
@@ -1713,6 +1882,62 @@ public class ScannerServiceTests: AbstractDbTest
     }
 
     [Fact]
+    public async Task ScanLibrary_AddingVolumeMarkerForExistingVolumeMovesChapter()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var scannerHelper = new ScannerHelper(unitOfWork, _testOutputHelper);
+
+        const string testcase = "Adding Volume Marker For Existing Volume - Manga";
+        List<string> files = [
+            "Adachi and Shimamura/Adachi and Shimamura Vol. 1.cbz",
+            "Adachi and Shimamura/Adachi and Shimamura Ch. 0002.cbz",
+        ];
+        var library = await scannerHelper.GenerateScannerData(testcase, files);
+        var scanner = scannerHelper.CreateServices();
+
+        await scanner.ScanLibrary(library.Id);
+
+        var postLib = await unitOfWork.LibraryRepository.GetLibraryForIdAsync(library.Id, LibraryIncludes.Series);
+        Assert.NotNull(postLib);
+        var series = Assert.Single(postLib.Series);
+        Assert.Equal(2, series.Volumes.Count);
+
+        var volume1Id = series.Volumes.Single(v => v.LookupName == "1").Id;
+        var looseVolume = series.Volumes.Single(v => v.LookupName == Parser.LooseLeafVolume);
+        var looseVolumeId = looseVolume.Id;
+        var chapter2Id = Assert.Single(looseVolume.Chapters).Id;
+
+        // Move chapter 2 into volume 1, leaving the loose leaf volume empty
+        await scannerHelper.UpdateTestData(testcase, files, new Dictionary<string, ComicInfo>
+        {
+            ["Adachi and Shimamura Ch. 0002.cbz"] = new()
+            {
+                Volume = "1"
+            },
+        });
+
+        await SetAllSeriesLastScannedInThePast(context, postLib);
+
+        await scanner.ScanLibrary(library.Id);
+        context.ChangeTracker.Clear();
+
+        var volumes = await context.Volume
+            .Where(v => v.SeriesId == series.Id)
+            .Include(v => v.Chapters).ThenInclude(c => c.Files)
+            .AsNoTracking()
+            .ToListAsync();
+
+        var volume1 = Assert.Single(volumes);
+        Assert.Equal(volume1Id, volume1.Id);
+        Assert.NotEqual(looseVolumeId, volume1.Id);
+        Assert.Equal(2, volume1.Chapters.Count);
+
+        var chapter2 = Assert.Single(volume1.Chapters, c => c.Id == chapter2Id);
+        var file = Assert.Single(chapter2.Files);
+        Assert.EndsWith("Ch. 0002.cbz", file.FilePath);
+    }
+
+    [Fact]
     public async Task ScanLibrary_SplittingVolumeRecreatesEntities()
     {
         var (unitOfWork, context, _) = await CreateDatabase();
@@ -1874,5 +2099,125 @@ public class ScannerServiceTests: AbstractDbTest
         Assert.NotNull(postLib);
         Assert.Single(postLib.Series);
         Assert.Single(postLib.Series.First().Volumes);
+    }
+
+    [Fact]
+    public async Task ScanLibrary_DuplicateVolumeRows_MergeAndKeepUserData()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var scannerHelper = new ScannerHelper(unitOfWork, _testOutputHelper);
+        var library = await scannerHelper.GenerateScannerData("Duplicate Volumes User Data - Manga",
+            ["Witch Hat Atelier/Witch Hat Atelier v01.cbz", "Witch Hat Atelier/Witch Hat Atelier v12.cbz",
+             "Witch Hat Atelier/Witch Hat Atelier v12 c100.cbz"]);
+        var scanner = scannerHelper.CreateServices();
+        await scanner.ScanLibrary(library.Id);
+
+        var user = await context.AppUser.SingleAsync();
+        var series = await context.Series
+            .Include(s => s.Volumes).ThenInclude(v => v.Chapters).ThenInclude(c => c.Files)
+            .SingleAsync();
+        var keptVolume = series.Volumes.Single(v => v.LookupName == "12");
+        var keptChapter = keptVolume.Chapters.Single(c => c.Range != "100");
+        var chapter100 = keptVolume.Chapters.Single(c => c.Range == "100");
+        var file = keptChapter.Files.Single();
+
+        // The 2024 shape: a second volume 12 holding a duplicate of the volume's chapter, plus chapter 100 moved into it
+        var duplicateChapter = new ChapterBuilder(keptChapter.Range, keptChapter.Range)
+            .WithFile(new MangaFileBuilder(file.FilePath, file.Format, file.Pages).Build())
+            .Build();
+        var duplicateVolume = new VolumeBuilder("12").WithSeriesId(series.Id).WithChapter(duplicateChapter).Build();
+        context.Volume.Add(duplicateVolume);
+        await context.SaveChangesAsync();
+        chapter100.VolumeId = duplicateVolume.Id;
+
+        context.AppUserProgresses.Add(new AppUserProgress
+        {
+            AppUserId = user.Id, SeriesId = series.Id, LibraryId = library.Id, VolumeId = duplicateVolume.Id,
+            ChapterId = duplicateChapter.Id, PagesRead = 5,
+        });
+        context.AppUserProgresses.Add(new AppUserProgress
+        {
+            AppUserId = user.Id, SeriesId = series.Id, LibraryId = library.Id, VolumeId = keptVolume.Id,
+            ChapterId = keptChapter.Id, PagesRead = 2,
+        });
+        context.AppUserBookmark.Add(new AppUserBookmark
+        {
+            AppUserId = user.Id, SeriesId = series.Id, VolumeId = duplicateVolume.Id, ChapterId = duplicateChapter.Id, Page = 3,
+        });
+        context.AppUserBookmark.Add(new AppUserBookmark
+        {
+            AppUserId = user.Id, SeriesId = series.Id, VolumeId = duplicateVolume.Id, ChapterId = duplicateChapter.Id, Page = 4, ImageOffset = 1,
+        });
+        context.AppUserBookmark.Add(new AppUserBookmark
+        {
+            AppUserId = user.Id, SeriesId = series.Id, VolumeId = keptVolume.Id, ChapterId = keptChapter.Id, Page = 4, ImageOffset = 0,
+        });
+        context.ScrobbleEvent.Add(new ScrobbleEvent
+        {
+            ScrobbleEventType = ScrobbleEventType.ChapterRead, ScrobbleProvider = ScrobbleProvider.AniList,
+            Format = PlusMediaFormat.Manga, SeriesId = series.Id, LibraryId = library.Id, AppUserId = user.Id,
+            ChapterId = duplicateChapter.Id,
+        });
+        context.ScrobbleRuleHistory.Add(new ScrobbleRuleHistory
+        {
+            AppUserId = user.Id, Provider = ScrobbleProvider.AniList, RuleKind = TransitionRuleKind.Inactive,
+            SeriesId = series.Id, ChapterId = duplicateChapter.Id, RuleHash = "dup",
+        });
+        context.ScrobbleRuleHistory.Add(new ScrobbleRuleHistory
+        {
+            AppUserId = user.Id, Provider = ScrobbleProvider.AniList, RuleKind = TransitionRuleKind.Inactive,
+            SeriesId = series.Id, ChapterId = keptChapter.Id, RuleHash = "kept",
+        });
+        context.ScrobbleRuleHistory.Add(new ScrobbleRuleHistory
+        {
+            AppUserId = user.Id, Provider = ScrobbleProvider.MangaBaka, RuleKind = TransitionRuleKind.Inactive,
+            SeriesId = series.Id, ChapterId = duplicateChapter.Id, RuleHash = "moved",
+        });
+        context.ReadingListRemapRule.Add(new ReadingListRemapRule
+        {
+            NormalizedCblSeriesName = "witchhatatelier", CblNumber = "99", SeriesId = series.Id,
+            VolumeId = duplicateVolume.Id, ChapterId = duplicateChapter.Id, AppUserId = user.Id,
+        });
+        context.ReadingList.Add(new ReadingListBuilder("List")
+            .WithAppUserId(user.Id)
+            .WithItem(new ReadingListItemBuilder(0, series.Id, duplicateVolume.Id, duplicateChapter.Id).Build())
+            .WithItem(new ReadingListItemBuilder(1, series.Id, duplicateVolume.Id, chapter100.Id).Build())
+            .Build());
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        await scanner.ScanLibrary(library.Id, forceUpdate: true);
+        context.ChangeTracker.Clear();
+
+        var volumes = await context.Volume.AsNoTracking()
+            .Where(v => v.SeriesId == series.Id)
+            .Include(v => v.Chapters)
+            .ToListAsync();
+        Assert.Equal(2, volumes.Count);
+        Assert.Equal(2, volumes.Single(v => v.LookupName == "12").Chapters.Count);
+
+        var progress = await context.AppUserProgresses.AsNoTracking().SingleAsync(p => p.AppUserId == user.Id);
+        Assert.Equal(keptChapter.Id, progress.ChapterId);
+        Assert.Equal(5, progress.PagesRead);
+
+        var bookmarks = await context.AppUserBookmark.AsNoTracking().OrderBy(b => b.Page).ThenBy(b => b.ImageOffset).ToListAsync();
+        Assert.Equal([(3, 0), (4, 0), (4, 1)], bookmarks.Select(b => (b.Page, b.ImageOffset)));
+        Assert.All(bookmarks, b => Assert.Equal(keptChapter.Id, b.ChapterId));
+        Assert.All(bookmarks, b => Assert.Equal(keptVolume.Id, b.VolumeId));
+
+        var scrobbleEvent = await context.ScrobbleEvent.AsNoTracking().SingleAsync();
+        Assert.Equal(keptChapter.Id, scrobbleEvent.ChapterId);
+
+        var ruleHistory = await context.ScrobbleRuleHistory.AsNoTracking().OrderBy(h => h.RuleHash).ToListAsync();
+        Assert.Equal(["kept", "moved"], ruleHistory.Select(h => h.RuleHash));
+        Assert.All(ruleHistory, h => Assert.Equal(keptChapter.Id, h.ChapterId));
+
+        var remapRule = await context.ReadingListRemapRule.AsNoTracking().SingleAsync();
+        Assert.Equal(keptChapter.Id, remapRule.ChapterId);
+        Assert.Equal(keptVolume.Id, remapRule.VolumeId);
+
+        var items = await context.ReadingListItem.AsNoTracking().OrderBy(i => i.Order).ToListAsync();
+        Assert.Equal([keptChapter.Id, chapter100.Id], items.Select(i => i.ChapterId));
+        Assert.All(items, i => Assert.Equal(keptVolume.Id, i.VolumeId));
     }
 }

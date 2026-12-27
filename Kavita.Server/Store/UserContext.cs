@@ -4,6 +4,7 @@ using System.Linq;
 using Kavita.API.Store;
 using Kavita.Common;
 using Kavita.Models.Entities.Progress;
+using Kavita.Models.Kobo;
 
 namespace Kavita.Server.Store;
 
@@ -19,7 +20,7 @@ public class UserContext : IUserContext
 
     public int GetUserIdOrThrow()
     {
-        return _userId ?? throw new UnauthorizedAccessException();
+        return _userId ?? throw new KavitaUnauthenticatedUserException();
     }
 
     public string? GetUsername() => _username;
@@ -29,6 +30,12 @@ public class UserContext : IUserContext
 
     public bool IsAuthenticated { get; private set; }
     public IReadOnlyList<string> Roles => _roles.AsReadOnly();
+    public KoboRequestHeaders? KoboRequest { get; private set; }
+
+    internal void SetKoboRequest(KoboRequestHeaders koboRequest)
+    {
+        KoboRequest = koboRequest;
+    }
 
     // Internal method used by middleware to set context
     internal void SetUserContext(int userId, string username, AuthenticationType authType, IEnumerable<string> roles, string? authKey = null)
@@ -48,6 +55,7 @@ public class UserContext : IUserContext
         _authType = AuthenticationType.Unknown;
         IsAuthenticated = false;
         _roles.Clear();
+        KoboRequest = null;
     }
 
     public bool HasRole(string role)

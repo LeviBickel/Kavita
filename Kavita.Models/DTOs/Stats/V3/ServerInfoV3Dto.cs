@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using Kavita.Models.DTOs.Settings;
 using Kavita.Models.Entities.Enums;
 using System.ComponentModel.DataAnnotations;
 
@@ -39,6 +40,16 @@ public sealed record ServerInfoV3Dto
     /// Number of Cores on the instance
     /// </summary>
     public int NumOfCores { get; set; }
+    /// <summary>
+    /// Architecture of the Kavita process, which can differ from the host under emulation
+    /// </summary>
+    [EnumDataType(typeof(CpuArchitecture))]
+    public CpuArchitecture CpuArchitecture { get; set; }
+    /// <summary>
+    /// Highest x86-64 microarchitecture level the CPU supports. Null when not x86/x64
+    /// </summary>
+    [EnumDataType(typeof(X64InstructionLevel))]
+    public X64InstructionLevel? X64InstructionLevel { get; set; }
     /// <summary>
     /// OS locale on the instance
     /// </summary>
@@ -117,6 +128,10 @@ public sealed record ServerInfoV3Dto
     /// Media errors by reason, empty when there are none
     /// </summary>
     public IList<MediaErrorStatV3> MediaErrors { get; set; }
+    /// <summary>
+    /// Stored images (covers, avatars, favicons) by origin
+    /// </summary>
+    public IList<ImageOriginStat> ImageOrigins { get; set; }
     #endregion
 
     #region Server
@@ -128,6 +143,52 @@ public sealed record ServerInfoV3Dto
     /// Is the server's folder watching switch on
     /// </summary>
     public bool EnableFolderWatching { get; set; }
+    /// <summary>
+    /// Is kepubify turned on in settings
+    /// </summary>
+    public bool? KepubifyEnabled { get; set; }
+    /// <summary>
+    /// The kepubify binary in use: shipped with Kavita or a custom path. Null while the startup check runs
+    /// </summary>
+    [EnumDataType(typeof(KepubifySource))]
+    public KepubifySource? KepubifySource { get; set; }
+    /// <summary>
+    /// Why kepubify is off. Null when it works, or while the startup check runs
+    /// </summary>
+    [EnumDataType(typeof(KepubifyOffReason))]
+    public KepubifyOffReason? KepubifyOffReason { get; set; }
+    /// <summary>
+    /// Kobo devices across all users
+    /// </summary>
+    public int KoboDeviceCount { get; set; }
+    /// <summary>
+    /// The admin turned off Kobo image processing for every device
+    /// </summary>
+    public bool KoboImageProcessingDisabled { get; set; }
+    /// <summary>
+    /// The admin's default Kobo image steps differ from Kavita's built-in ones
+    /// </summary>
+    public bool KoboDefaultsChanged { get; set; }
+    /// <summary>
+    /// Active client devices per type, seen in the last 30 days
+    /// </summary>
+    public IList<ClientDeviceTypeStatV3> ClientDeviceTypes { get; set; }
+    /// <summary>
+    /// Series with an id per Kavita+ metadata provider
+    /// </summary>
+    public IList<MatchProviderStatV3> MatchProviders { get; set; }
+    /// <summary>
+    /// Failed Kavita+ audit log entries per category, last 30 days
+    /// </summary>
+    public IList<KavitaPlusFailureStatV3> KavitaPlusFailures { get; set; }
+    /// <summary>
+    /// Unprocessed scrobble events
+    /// </summary>
+    public int ScrobbleBacklogCount { get; set; }
+    /// <summary>
+    /// Age in days of the oldest unprocessed scrobble event, null when there is none
+    /// </summary>
+    public int? ScrobbleBacklogOldestDays { get; set; }
     /// <summary>
     /// The encoding the server is using to save media
     /// </summary>

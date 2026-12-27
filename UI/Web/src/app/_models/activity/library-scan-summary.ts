@@ -1,4 +1,5 @@
 import {ScanIssueSummaryItem} from './scan-issue-summary-item';
+import {ScanOutcome} from '../library/scan-outcome';
 
 /**
  * Body of the ScanProgress ended frame
@@ -28,4 +29,12 @@ export interface LibraryScanSummary {
    * No more scan events follow in this job. False for every library but the last in a scan of all libraries
    */
   endsJob: boolean;
+  /**
+   * Library roots that no longer exist. The scan ran without them and removed no series
+   */
+  missingRoots: string[];
+  /**
+   * A series scan always sends Completed, never the library's outcome
+   */
+  outcome: ScanOutcome;
 }

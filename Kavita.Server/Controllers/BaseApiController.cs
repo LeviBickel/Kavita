@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Kavita.API.Services;
 using Kavita.API.Store;
 using Kavita.Common.Extensions;
+using Kavita.Models.Kobo;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -49,6 +50,11 @@ public class BaseApiController : ControllerBase
     /// </summary>
     /// <remarks>Warning! Username's can contain .. and /, do not use folders or filenames explicitly with the Username</remarks>
     protected string? Username => UserContext.GetUsername();
+
+    /// <summary>
+    /// The Kobo headers of the current request. Null unless the request carries x-kobo-deviceid
+    /// </summary>
+    protected KoboRequestHeaders? KoboRequest => UserContext.KoboRequest;
 
     /// <summary>
     /// Returns the auth key used for authentication, null if a different authentication method was used
@@ -122,6 +128,10 @@ public class BaseApiController : ControllerBase
 
         Response.Headers.ETag = etag;
         Response.Headers.CacheControl = $"private, max-age={maxAge}";
+
+        // TODO: We tested this, no issues. Holding for 1.0.0 release
+        //Response.Headers.CacheControl = "no-cache";
+
 
         return fileName is not null
             ? File(content, contentType, fileName)

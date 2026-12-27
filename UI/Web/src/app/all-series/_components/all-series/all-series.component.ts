@@ -7,7 +7,7 @@ import {
   inject,
   OnInit
 } from '@angular/core';
-import {ActivatedRoute, Router} from '@angular/router';
+import {ActivatedRoute} from '@angular/router';
 import {debounceTime} from 'rxjs/operators';
 import {takeUntilDestroyed} from "@angular/core/rxjs-interop";
 import {SeriesCardComponent} from '../../../cards/series-card/series-card.component';
@@ -30,7 +30,6 @@ import {Select2Option} from "ng-select2-component";
 import {KavitaTitleStrategy} from "../../../_services/kavita-title.strategy";
 import {SeriesService} from "../../../_services/series.service";
 import {EVENTS, Message, MessageHubService} from "../../../_services/message-hub.service";
-import {UtilityService} from "../../../shared/_services/utility.service";
 import {FilterUtilitiesService} from "../../../shared/_services/filter-utilities.service";
 import {BulkSelectionService} from "../../../cards/bulk-selection.service";
 import {Pagination} from "../../../_models/pagination";
@@ -51,11 +50,9 @@ import {JumpKey} from "../../../_models/jumpbar/jump-key";
 export class AllSeriesComponent implements OnInit {
 
   private readonly destroyRef = inject(DestroyRef);
-  private readonly router = inject(Router);
   private readonly seriesService = inject(SeriesService);
   private readonly kavitaTitleStrategy = inject(KavitaTitleStrategy);
   private readonly hubService = inject(MessageHubService);
-  private readonly utilityService = inject(UtilityService);
   private readonly route = inject(ActivatedRoute);
   private readonly filterUtilityService = inject(FilterUtilitiesService);
   private readonly jumpbarService = inject(JumpbarService);
@@ -77,8 +74,6 @@ export class AllSeriesComponent implements OnInit {
 
 
   constructor() {
-    this.router.routeReuseStrategy.shouldReuseRoute = () => false;
-
     this.bulkSelectionService.registerDataSource('series', () => this.series);
     this.bulkSelectionService.registerPostAction(res => {
       if (res.effect === 'none') return;
@@ -152,7 +147,7 @@ export class AllSeriesComponent implements OnInit {
   }
 
   loadPage() {
-    this.filterActive = !this.utilityService.deepEqual(this.filter, this.filterActiveCheck);
+    this.filterActive = this.filterUtilityService.isFilterActive(this.filter, this.filterActiveCheck);
     this.loadingSeries = true;
 
     let filterName = this.route.snapshot.queryParamMap.get('name');

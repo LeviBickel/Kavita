@@ -227,9 +227,7 @@ public class FontService(IDirectoryService directoryService, IUnitOfWork unitOfW
             // Copy the font file to temp for nightly removal (to give user time to reclaim if made a mistake)
             var existingLocation =
                 directoryService.FileSystem.Path.Join(directoryService.EpubFontDirectory, font.FileName);
-            var newLocation =
-                directoryService.FileSystem.Path.Join(directoryService.TempDirectory, font.FileName);
-            directoryService.CopyFileToDirectory(existingLocation, newLocation);
+            directoryService.CopyFileToDirectory(existingLocation, directoryService.TempDirectory);
             directoryService.DeleteFiles([existingLocation]);
         }
         catch (Exception) { /* Swallow */ }
@@ -244,7 +242,7 @@ public class FontService(IDirectoryService directoryService, IUnitOfWork unitOfW
         // The error this produces is ugly and not user-friendly, so we catch it here
         try
         {
-            content = await url
+            content = await FlurlConfiguration.CreateSafeRequest(url)
                 .WithHeader(HeaderNames.Accept, "application/json")
                 .WithHeader(HeaderNames.UserAgent, "Kavita")
                 .GetStringAsync();

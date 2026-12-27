@@ -8,9 +8,6 @@
         "oidc": "OpenID Connect"
     },
     "dashboard": {
-        "no-libraries": "Бібліотеки ще не налаштовано. Створіть їх у",
-        "server-settings-link": "Налаштування сервера",
-        "not-granted": "Вам не надано доступу до жодної бібліотеки.",
         "on-deck-title": "Книги на полиці",
         "recently-updated-title": "Нещодавно оновлена серія",
         "recently-added-title": "Нещодавно додана серія",
@@ -110,7 +107,9 @@
         "prompt-for-rereads-after-label": "Запрошення до повторного читання",
         "prompt-for-rereads-after-tooltip": "Показувати запит на повторне читання, якщо з X днів тому не було жодного прогресу. 0 повністю вимикає запит.",
         "social-share-profile-label": "Поділитися профілем",
-        "social-share-profile-tooltip": "Увімкнути обмін інформацією про вашу читацьку активність з іншими учасниками сервера"
+        "social-share-profile-tooltip": "Увімкнути обмін інформацією про вашу читацьку активність з іншими учасниками сервера",
+        "ondeck-progress-days-label": "Днів без прогресу для \"Книги на полиці\"",
+        "ondeck-progress-days-tooltip": "Через скільки днів без прогресу прибирати твір з \"полиці\"."
     },
     "user-holds": {
         "no-data": "{{typeahead.no-data}}",
@@ -118,7 +117,8 @@
         "title": "Відстеження на паузі",
         "series-name-header": "{{manage-matched-metadata.series-name-header}}",
         "created-header": "{{manage-media-issues.created-header}}",
-        "delete-label": "{{common.remove}}"
+        "delete-label": "{{common.remove}}",
+        "no-data-description": "У вас немає серій, відкладених на потім. Серії, які ви відкладете, з’являться тут."
     },
     "theme-manager": {
         "download": "{{changelog.download}}",
@@ -262,8 +262,7 @@
         "path-placeholder": "Почніть вводити текст або виберіть шлях",
         "instructions": "Виберіть папку, щоб увійти до неї. Не бачите своєї папки? Спочатку перевірте /.",
         "type-header": "Тип",
-        "name-header": "Ім'я",
-        "share": "Поділитися"
+        "name-header": "Ім'я"
     },
     "library-access-modal": {
         "select-all": "{{common.select-all}}",
@@ -489,17 +488,8 @@
         "last-scanned-label": "Останнє сканування:",
         "type-label": "Тип",
         "type-tooltip": "Тип бібліотеки визначає, як обробляються імена файлів, а також чи відображає інтерфейс користувача розділи (манґа) та випуски (комікси). Перегляньте вікі-сторінку для отримання додаткової інформації про відмінності між типами бібліотек.",
-        "kavitaplus-eligible-label": "Відповідає вимогам Kavita+",
-        "kavitaplus-eligible-tooltip": "Підтримує функції метаданих Kavita+ та/або скробблінг",
         "folder-description": "Додавання папок до бібліотеки",
         "browse": "Переглянути медіа-папки",
-        "help-us-part-1": "Допоможіть нам, слідкуючи ",
-        "help-us-part-2": "наш гід",
-        "help-us-part-3": "до найменування та впорядкування ваших медіафайлів.",
-        "naming-conventions-part-1": "Kavita має ",
-        "naming-conventions-part-2": "вимоги до папки.",
-        "naming-conventions-part-3": "Перевірте це посилання, щоб переконатися, що ви переходите за посиланням, інакше файли можуть не відображатися під час сканування.",
-        "cover-description": "Значки користувацьких зображень бібліотеки необов'язкові",
         "cover-description-extra": "Зображення бібліотеки не повинно бути великим. Прагніть до невеликого файлу, розміром 32x32 пікселів. Kavita не виконує перевірку розміру.",
         "manage-collection-label": "Керування колекціями",
         "manage-collection-tooltip": "Чи має Kavita створювати колекції з тегів SeriesGroup, що знаходяться у файлах ComicInfo.xml/opf",
@@ -524,7 +514,6 @@
         "file-type-group-tooltip": "Які типи файлів має сканувати Kavita. Наприклад, архів міститиме всі файли cb*, zip, rar тощо.",
         "exclude-patterns-label": "Виключити шаблони",
         "exclude-patterns-tooltip": "Налаштуйте набір шаблонів (синтаксис Glob), які Kavita відповідатиме під час сканування каталогів та виключатиме з результатів сканування.",
-        "files-at-root-warning": "Одна або декілька папок містять файли в кореневому каталозі. Kavita цього не підтримує.",
         "inherit-web-links-label": "Успадкувати веб-посилання з першого розділу",
         "inherit-web-links-tooltip": "Чи повинні серіали успадковувати веб-посилання з першого розділу",
         "default-language-label": "Мова за замовчуванням",
@@ -750,7 +739,7 @@
         "bookmark-dir-label": "Каталог закладок",
         "bookmark-dir-tooltip": "Місце, де зберігатимуться закладки. Закладки – це вихідні файли, які можуть бути великими. Виберіть місце з достатнім обсягом пам’яті. Директорія керується; інші файли всередині директорії будуть видалені. Якщо це Docker, змонтуйте додатковий том і використовуйте його.",
         "change": "Зміна",
-        "media-issue-title": "Проблеми ЗМІ",
+        "media-issue-title": "Проблеми з медіа",
         "scrobble-issue-title": "Проблеми зі Scrobble",
         "cover-image-size-label": "Розмір зображення обкладинки",
         "cover-image-size-tooltip": "Якого розміру мають створюватися зображення обкладинки. Примітка: Будь-який розмір, більший за значення за замовчуванням, призведе до збільшення часу завантаження сторінки.",
@@ -846,7 +835,7 @@
         "clean-up-want-to-read-task": "Прибирання Хочу прочитати",
         "clean-up-want-to-read-task-desc": "Вилучає будь-які серії, які користувачі повністю прочитали, що знаходяться в розділі «Хочу прочитати» та мають статус публікації «Завершено». Виконується кожні 24 години.",
         "clean-up-want-to-read-task-success": "\"Хочу прочитати\" вже очищено",
-        "clean-up-task": "Генеральне прибирання",
+        "clean-up-task": "Загальне очищення",
         "clean-up-task-desc": "Виконує щонічне очищення сервера. Може бути ресурсомістким, рекомендується не запускати його, коли користувачі активні або скануються. Виконується кожні 24 години.",
         "clean-up-task-success": "Очищення завершено",
         "backup-database-task": "Резервна копія бази даних",
@@ -1381,7 +1370,6 @@
         "add": "{{common.add}}",
         "filter": "{{common.filter}}",
         "clear": "{{common.clear}}",
-        "no-data": "Усі смарт-фільтри додано до панелі інструментів або ще жодного не створено.",
         "smart-filter-title": "{{customize-dashboard-modal.title-smart-filters}}"
     },
     "customize-sidenav-streams": {
@@ -1391,8 +1379,6 @@
         "external-sources-title": "{{customize-dashboard-modal.external-sources}}",
         "reorder-when-filter-present": "Ви не можете змінювати порядок елементів за допомогою перетягування, поки присутній фільтр. Використовуйте {{customize-sidenav-streams.order-numbers-label}}",
         "order-numbers-label": "{{reading-list-detail.order-numbers-label}}",
-        "no-data": "Усі смарт-фільтри додано до бічної панелі навігації або ще жодного не створено.",
-        "no-data-external-source": "Усі зовнішні джерела додано до бічної навігації або ще жодного не створено.",
         "smart-filters-title": "Розумні фільтри",
         "bulk-mode-label": "Масовий режим"
     },
@@ -1417,17 +1403,6 @@
         "edit-smart-filter": "Редагувати {{name}}",
         "name-label": "Ім'я",
         "filter-name-unique": "Назви смарт-фільтрів мають бути унікальними"
-    },
-    "edit-external-source-item": {
-        "save": "{{common.save}}",
-        "edit": "{{common.edit}}",
-        "cancel": "{{common.cancel}}",
-        "delete": "{{common.delete}}",
-        "not-unique": "Зовнішнє джерело існує на цьому хості. Переконайтеся, що у вас немає дублікатів",
-        "title": "Нове зовнішнє джерело",
-        "host-label": "Хост",
-        "name-label": "Ім'я",
-        "api-key-label": "Ключ API"
     },
     "stream-pipe": {
         "on-deck": "{{dashboard.on-deck-title}}",
@@ -1563,7 +1538,8 @@
         "score-updated": "Оновлення рейтингу",
         "want-to-read-add": "Список бажань: Додати",
         "want-to-read-remove": "Список бажань: Видалити",
-        "review": "Переглянути оновлення"
+        "review": "Переглянути оновлення",
+        "read-status-update": "Оновлення статусу прочитання"
     },
     "spoiler": {
         "click-to-show": "Спойлер, клацніть, щоб показати"
@@ -1637,7 +1613,8 @@
         "reset-tooltip": "Скинути зовнішні ідентифікатори всіх користувачів, використовуйте це для скидання зв'язків між користувачами в Kavita та вашим постачальником ідентифікаційних даних",
         "reset-confirm": "Ви впевнені, що хочете скинути зовнішні ідентифікатори всіх користувачів?",
         "reset-success": "Зовнішні ідентифікатори скинуто для всіх користувачів, повторно автентифікуйтеся для підключення",
-        "auto-save-required": "Ви змінили критичні налаштування, автоматично збережіть їх, щоб вони не зникли"
+        "auto-save-required": "Ви змінили критичні налаштування, автоматично збережіть їх, щоб вони не зникли",
+        "checking-authority": "Перевірка сервера авторизації, будь ласка, зачекайте..."
     },
     "identity-provider-pipe": {
         "kavita": "Kavita",
@@ -2437,7 +2414,6 @@
         "load-next-chapter": "Наступний {{entity}} завантажено",
         "load-prev-chapter": "Попередній {{entity}} завантажено",
         "account-registration-complete": "Реєстрацію облікового запису завершено",
-        "account-migration-complete": "Міграцію облікового запису завершено",
         "password-reset": "Скидання пароля'",
         "password-updated": "Пароль вже оновлено",
         "forced-scan-queued": "Розпочато примусове сканування для {{name}}",
@@ -2802,7 +2778,10 @@
         "image-only": "Зображень",
         "add-auth-key": "Новий",
         "description": "Ключ автентифікації схожий на пароль. Його зміна призведе до недійсності будь-яких існуючих клієнтів.",
-        "copy-key": "{{common.copy}}"
+        "copy-key": "{{common.copy}}",
+        "clients-opds-error": "Не вдалося завантажити OPDS-адресу для ключа: {{key}}",
+        "no-data": "{{common.no-data}}",
+        "no-data-description": "У вас ще немає ключів авторизації."
     },
     "create-auth-key": {
         "create-title": "Створити ключ авторизації",
@@ -2814,7 +2793,8 @@
         "cancel": "{{common.cancel}}",
         "close": "{{common.close}}",
         "save": "{{common.save}}",
-        "never": "Ніколи"
+        "never": "Ніколи",
+        "duplicate-name-validation": "Назва ключа автентифікації має бути унікальною"
     },
     "review-list-item": {
         "by-label": "Від",
@@ -2834,18 +2814,6 @@
         "client-devices-this-month-header": "Клієнтські пристрої цього місяця",
         "client-devices-mobile-vs-pc-header": "Мобільні пристрої проти ПК цього місяця",
         "no-data": "{{common.no-data}}"
-    },
-    "client-device-card": {
-        "auth-type-label": "Тип автентифікації",
-        "browser-label": "Браузер",
-        "platform-label": "{{manage-devices.platform-label}}",
-        "screen-label": "Екран",
-        "version-label": "Версія програми",
-        "first-seen-label": "Вперше побачено",
-        "last-seen-label": "Востаннє бачили",
-        "active": "Активний",
-        "save": "{{common.save}}",
-        "local": "Локальний"
     },
     "duration-pipe": {
         "seconds": "{{num}} секунд",
@@ -2901,7 +2869,6 @@
         "avg-reading-per-week-label": "Середнє значення за тиждень:"
     },
     "profile-review-list": {
-        "no-data": "Немає відгуків або відгуки не поширюються",
         "filter-label": "Фільтрувати за серією",
         "clear-rating-alt": "Очистити фільтр оцінок"
     },
@@ -3152,6 +3119,14 @@
         "want-to-read": "Хочу прочитати",
         "reading-lists": "Списки читання",
         "settings": "Налаштування",
-        "all-series": "Всі серії"
+        "all-series": "Всі серії",
+        "profile": "Профіль {{username}}"
+    },
+    "authority-validation-result-pipe": {
+        "invalid-authority": "Kavita завантажує конфігурацію OIDC, але видавник (issuer) не збігається",
+        "failure": "Kavita не може завантажити конфігурацію OIDC",
+        "not-applicable": "Kavita не може перевірити authority, оскільки він не налаштован",
+        "missing-https": "{{manage-oidc-connect.tls-required}}",
+        "success": "Джерело авторизації дійсне"
     }
 }

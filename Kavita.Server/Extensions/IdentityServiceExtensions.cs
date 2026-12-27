@@ -9,7 +9,6 @@ using Kavita.API.Services;
 using Kavita.Common;
 using Kavita.Database;
 using Kavita.Models.Constants;
-using Kavita.Models.Entities.Progress;
 using Kavita.Models.Entities.User;
 using Kavita.Server.Helpers;
 using Kavita.Server.Middleware;
@@ -27,7 +26,6 @@ using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Serilog;
-using MessageReceivedContext = Microsoft.AspNetCore.Authentication.JwtBearer.MessageReceivedContext;
 
 namespace Kavita.Server.Extensions;
 
@@ -128,15 +126,7 @@ public static class IdentityServiceExtensions
                 RoleClaimType = ClaimTypes.Role,
             };
 
-            options.Events = new JwtBearerEvents
-            {
-                OnMessageReceived = SetTokenFromQuery,
-                OnTokenValidated = ctx =>
-                {
-                    (ctx.Principal?.Identity as ClaimsIdentity)?.AddClaim(new Claim("AuthType", nameof(AuthenticationType.JWT)));
-                    return Task.CompletedTask;
-                }
-            };
+            options.Events = new JwtBearerEventsHelper();
         });
 
         // Add Bearer as an alias to LocalIdentity
@@ -211,13 +201,24 @@ public static class IdentityServiceExtensions
                 OnValidatePrincipal = async ctx =>
                 {
                     var oidcService = ctx.HttpContext.RequestServices.GetRequiredService<IOidcService>();
-                    var user = await oidcService.RefreshCookieToken(ctx);
 
-                    if (user != null)
+                    var user = await oidcService.RefreshCookieToken(ctx);
+                    if (user is null)
                     {
-                        var claims = await OidcService.ConstructNewClaimsList(ctx.HttpContext.RequestServices, ctx.Principal, user, false);
-                        ctx.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity(claims, ctx.Scheme.Name)));
+                        ctx.RejectPrincipal();
+                        await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                        return;
                     }
+
+                    var claims = await OidcService.ConstructNewClaimsList(ctx.HttpContext.RequestServices, ctx.Principal, user, false);
+                    if (!OidcService.CanLogin(claims.Where(c => c.Type == ClaimTypes.Role).Select(c => c.Value)))
+                    {
+                        ctx.RejectPrincipal();
+                        await ctx.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                        return;
+                    }
+
+                    ctx.ReplacePrincipal(new ClaimsPrincipal(new ClaimsIdentity(claims, ctx.Scheme.Name)));
                 },
                 OnRedirectToAccessDenied = ctx =>
                 {
@@ -246,6 +247,8 @@ public static class IdentityServiceExtensions
             options.ResponseMode = supportsFormPost ? OpenIdConnectResponseMode.FormPost : OpenIdConnectResponseMode.Query;
             options.CallbackPath = OidcCallback;
             options.SignedOutCallbackPath = OidcLogoutCallback;
+            // Keys must always be valid
+            options.TokenValidationParameters.ValidateIssuerSigningKey = true;
 
             options.SaveTokens = true;
             options.GetClaimsFromUserInfoEndpoint = true;
@@ -291,17 +294,4 @@ public static class IdentityServiceExtensions
         }).Concat(settings.CustomScopes);
     }
 
-    private static Task SetTokenFromQuery(MessageReceivedContext context)
-    {
-        var accessToken = context.Request.Query["access_token"];
-        var path = context.HttpContext.Request.Path;
-
-        // Only use query string based token on SignalR hubs
-        if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/hubs"))
-        {
-            context.Token = accessToken;
-        }
-
-        return Task.CompletedTask;
-    }
 }

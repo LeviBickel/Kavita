@@ -136,6 +136,10 @@ public static class MessageFactory
     /// </summary>
     public const string ScrobblingKeyExpired = "ScrobblingKeyExpired";
     /// <summary>
+    /// A scrobbling sync finished and at least one event failed
+    /// </summary>
+    public const string ScrobbleSyncCompleted = "ScrobbleSyncCompleted";
+    /// <summary>
     /// Order, Visibility, etc has changed on the Dashboard. UI will refresh the layout
     /// </summary>
     public const string DashboardUpdate = "DashboardUpdate";
@@ -326,7 +330,8 @@ public static class MessageFactory
         };
     }
 
-    public static SignalRMessageDto CoverUpdateProgressEvent(int libraryId, float progress, string eventType, string subtitle = "")
+    public static SignalRMessageDto CoverUpdateProgressEvent(int libraryId, float progress, string eventType, string subtitle = "",
+        string? seriesName = null)
     {
         // TODO: Validate if this can be Utc
         return new SignalRMessageDto()
@@ -337,7 +342,7 @@ public static class MessageFactory
             SubTitle = subtitle,
             EventType = eventType,
             Progress = ProgressType.Determinate,
-            Body = new CoverUpdateProgressEventBodyDto(libraryId, progress, DateTime.Now)
+            Body = new CoverUpdateProgressEventBodyDto(libraryId, progress, DateTime.Now, seriesName)
         };
     }
 
@@ -571,7 +576,7 @@ public static class MessageFactory
             LibraryId = libraryId,
             SeriesId = seriesId,
             SeriesName = seriesName,
-        });
+        }, MessageEventPriority.Action);
     }
 
     public static SignalRMessageDto ScanSeriesNotNestedEvent(int libraryId, int seriesId, string seriesName)
@@ -633,6 +638,22 @@ public static class MessageFactory
             Title = title,
             SubTitle = subtitle,
             LibraryId = libraryId,
+            SeriesId = seriesId,
+            SeriesName = seriesName,
+        }, MessageEventPriority.Action);
+    }
+
+    public static SignalRMessageDto ScanSeriesFailedEvent(int libraryId, string libraryName, int seriesId, string seriesName, string error)
+    {
+        var title = $"Scan of {seriesName} in {libraryName} failed";
+
+        return CodedEvent(Error, MessageEventCode.ScanSeriesFailed, title, error, new
+        {
+            Name = Error,
+            Title = title,
+            SubTitle = error,
+            LibraryId = libraryId,
+            LibraryName = libraryName,
             SeriesId = seriesId,
             SeriesName = seriesName,
         });
@@ -1034,6 +1055,30 @@ public static class MessageFactory
     }
 
     /// <summary>
+    /// Covers and word count of a library scan, sent once processing is done. Counts are series, progress is weighted by pages
+    /// </summary>
+    /// <remarks>This allows for better progress on Event Widget for last phase, whereas WordCount Analysis sends per-page 0-1 progress</remarks>
+    public static SignalRMessageDto LibraryScanFinishingEvent(int libraryId, string libraryName, int seriesFinished, int seriesTotal,
+        float progress)
+    {
+        return new SignalRMessageDto()
+        {
+            Name = ScanProgress,
+            Priority = MessageEventPriority.Activity,
+            Code = MessageEventCode.ScanFinishing,
+            Title = "Finishing up",
+            SubTitle = string.Empty,
+            EventType = ProgressEventType.Updated,
+            Progress = ProgressType.Determinate,
+            Body = new LibraryScanProgressEventBodyDto(libraryId, progress, seriesTotal - seriesFinished, seriesTotal)
+            {
+                SeriesName = string.Empty,
+                LibraryName = libraryName,
+            }
+        };
+    }
+
+    /// <summary>
     /// Closes the <see cref="ScanProgress"/> step of a library or series scan with what the scan changed
     /// </summary>
     public static SignalRMessageDto LibraryScanEndedEvent(LibraryScanEndedEventBodyDto summary, string seriesName = "")
@@ -1159,6 +1204,20 @@ public static class MessageFactory
             Progress = ProgressType.None,
             EventType = ProgressEventType.Single,
             Body = new ScrobblingKeyExpiredEventBodyDto(provider)
+        };
+    }
+
+    public static SignalRMessageDto ScrobbleSyncCompletedEvent(int sentCount, int failedCount)
+    {
+        return new SignalRMessageDto
+        {
+            Name = ScrobbleSyncCompleted,
+            Priority = MessageEventPriority.Action,
+            Title = "Scrobbling finished",
+            SubTitle = $"{sentCount} sent, {failedCount} failed",
+            Progress = ProgressType.None,
+            EventType = ProgressEventType.Single,
+            Body = new ScrobbleSyncCompletedEventBodyDto(sentCount, failedCount)
         };
     }
 

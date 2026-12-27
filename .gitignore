@@ -548,6 +548,9 @@ kepubify.exe
 Kavita.Services.Tests/Test Data/ImageService/**/*_output*.*
 Kavita.Services.Tests/Test Data/ImageService/**/*_baseline*
 Kavita.Services.Tests/Test Data/ImageService/**/*.html
+Kavita.Services.Tests/Test Data/KoboOptimizationService/*_output*
+Kavita.Services.Tests/Test Data/KoboOptimizationService/*.cb?
+Kavita.Services.Tests/Test Data/KoboOptimizationService/*.zip
 Kavita.Services.Tests/Test Data/ScannerService/ScanTests/**/*
 
 
@@ -555,3 +558,16 @@ Kavita.Server/config/appsettings.*.json
 
 # Old installs might have this as a default location
 API/config/bookmarks/
+
+.weblate
+
+# Personal deploy scripts
+scripts/deploy-prod.sh
+scripts/deploy-ui-test.sh
+
+# Browser memory profiles (Chrome, Firefox, Safari Timelines export)
+*.heapsnapshot
+*.fxsnapshot
+*-recording.json
+
+kavita-debug-export-*

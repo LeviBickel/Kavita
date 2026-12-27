@@ -131,6 +131,9 @@
     "user-no-access-library-from-series": "El usuario no tiene acceso a la biblioteca a la que pertenece esta serie",
     "series-restricted-age-restriction": "El usuario no puede ver esta serie debido a restricciones de edad",
     "volume-num": "Volumen {0}",
+    "volume-num-shorthand": "Vol {0}",
+    "chapter-num-shorthand": "Cap. {0}",
+    "issue-num-shorthand": "#{0}",
     "chapter-num": "Capítulo {0}",
     "delete-library-while-scan": "No puede eliminar una biblioteca mientras se está realizando una escaneo. Por favor, espere a que finalice el escaneo o reinicie Kavita y luego intente borrar",
     "perform-scan": "Por favor, realice un escaneo en esta serie o biblioteca e inténtelo de nuevo",
@@ -166,7 +169,7 @@
     "sidenav-stream-doesnt-exist": "SideNav Stream no existe",
     "external-source-doesnt-exist": "La fuente externa no existe",
     "external-sources": "Fuentes externas",
-    "external-source-required": "Se requiere el host",
+    "external-source-required": "Se requiere el nombre y el host",
     "smart-filter-already-in-use": "Existe una transmisión con este filtro inteligente",
     "invalid-email": "La dirección de correo electrónico del usuario no es válida. Consulte los registros para ver si hay algún enlace.",
     "recently-updated": "Actualizado recientemente",
@@ -294,5 +297,7 @@
     "github-unavailable": "GitHub no está disponible, por favor inténtalo de nuevo más tarde",
     "cbl-repo-download-failed": "No se pudo descargar {0} del repositorio CBL",
     "cbl-repo-path-not-found": "No se encontró {0} en el repositorio CBL",
-    "kobo-sync-disabled": "KoboSync no está activado en este servidor"
+    "kobo-sync-disabled": "KoboSync no está activado en este servidor",
+    "external-source-host-format": "El host debe empezar con http:// o https://",
+    "toc-page": "Página {0}"
 }

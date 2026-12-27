@@ -58,7 +58,8 @@ public class OpdsServiceTests(ITestOutputHelper testOutputHelper) : AbstractDbTe
             Substitute.For<ILocalizationService>(), Substitute.For<IBookService>());
 
         var localizationService =
-            new LocalizationService(ds, new MockHostingEnvironment(), Substitute.For<IMemoryCache>(), unitOfWork, Substitute.For<IUserContext>());
+            new LocalizationService(ds, new MockHostingEnvironment(), Substitute.For<IMemoryCache>(), unitOfWork, Substitute.For<IUserContext>(),
+                Substitute.For<ILogger<LocalizationService>>());
 
         var namingService = new EntityNamingService();
 
@@ -71,8 +72,7 @@ public class OpdsServiceTests(ITestOutputHelper testOutputHelper) : AbstractDbTe
             localizationService, Substitute.For<IReadingListService>(), namingService);
 
         var opdsService = new OpdsService(unitOfWork, localizationService,
-            seriesService, Substitute.For<IDownloadService>(),
-            ds, readerService, namingService, readingListService);
+            seriesService, ds, readerService, namingService, readingListService);
 
         return new Tuple<IOpdsService, IReaderService>(opdsService, readerService);
     }

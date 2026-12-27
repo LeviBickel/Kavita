@@ -11,6 +11,7 @@ using Kavita.Models.DTOs.Scrobbling;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
 using Kavita.Models.Entities.Enums.UserPreferences;
+using Kavita.Models.Entities.Scrobble;
 using Kavita.Models.Entities.User;
 
 namespace Kavita.API.Services.Plus;
@@ -39,29 +40,22 @@ public interface IScrobblingService
     Task<bool> HasTokenExpired(int userId, ScrobbleProvider provider, CancellationToken ct = default);
 
     /// <summary>
-    /// Create, or update a non-processed, <see cref="ScrobbleEventType.ScoreUpdated"/> event, for the given series
+    /// Create/ update a non-processed <see cref="ScrobbleEventType.ScoreUpdated"/> event from the user's
+    /// rating as stored when the job runs. Does nothing when the user has no rating
     /// </summary>
-    /// <param name="userId"></param>
-    /// <param name="seriesId"></param>
-    /// <param name="rating"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
-    Task ScrobbleSeriesRatingUpdate(int userId, int seriesId, float rating, CancellationToken ct = default);
+    Task ScrobbleSeriesRatingUpdate(int userId, int seriesId, CancellationToken ct = default);
 
-    Task ScrobbleChapterRatingUpdate(int userId, int seriesId, int chapterId, float rating, CancellationToken ct = default);
+    /// <inheritdoc cref="ScrobbleSeriesRatingUpdate"/>
+    Task ScrobbleChapterRatingUpdate(int userId, int seriesId, int chapterId, CancellationToken ct = default);
 
     /// <summary>
-    /// NOP, until hardcover support has been worked out
+    /// Create/update a non-processed <see cref="ScrobbleEventType.Review"/> event from the user's
+    /// review as stored when the job runs. Does nothing when the review is empty
     /// </summary>
-    /// <param name="userId"></param>
-    /// <param name="seriesId"></param>
-    /// <param name="reviewTitle"></param>
-    /// <param name="reviewBody"></param>
-    /// <param name="ct"></param>
-    /// <returns></returns>
-    Task ScrobbleSeriesReviewUpdate(int userId, int seriesId, string? reviewTitle, string reviewBody, CancellationToken ct = default);
+    Task ScrobbleSeriesReviewUpdate(int userId, int seriesId, CancellationToken ct = default);
 
-    Task ScrobbleChapterReviewUpdate(int userId, int seriesId, int chapterId, string? reviewTitle, string reviewBody, CancellationToken ct = default);
+    /// <inheritdoc cref="ScrobbleSeriesReviewUpdate"/>
+    Task ScrobbleChapterReviewUpdate(int userId, int seriesId, int chapterId, CancellationToken ct = default);
 
     /// <summary>
     /// Create, or update a non-processed, <see cref="ScrobbleEventType.ChapterRead"/> event, for the given series
@@ -256,11 +250,11 @@ public interface IScrobbleProviderService
         TransitionRuleKind? ruleKind = null, string? ruleHash = null, CancellationToken ct = default);
 
     /// <summary>
-    /// Check if the token is valid and not expired (No api calls made)
+    /// Returns true if the event has the required ids to be processed by K+
     /// </summary>
-    /// <param name="token"></param>
+    /// <param name="evt"></param>
     /// <returns></returns>
-    bool IsTokenValid(string token);
+    bool HasRequiredIdsForEvent(ScrobbleEvent evt);
 }
 
 // TODO: Figure out a place to put this that doesn't cause dependency hell

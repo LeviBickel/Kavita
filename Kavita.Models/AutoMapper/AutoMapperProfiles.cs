@@ -130,6 +130,9 @@ public class AutoMapperProfiles : Profile
                     opt.MapFrom(src => src.AppUser.UserName));
 
         CreateMap<AppUserProgress, ProgressDto>()
+            .ForMember(dest => dest.VolumeId,
+                opt =>
+                    opt.MapFrom(src => src.Chapter.VolumeId))
             .ForMember(dest => dest.PageNum,
                 opt =>
                     opt.MapFrom(
@@ -454,8 +457,15 @@ public class AutoMapperProfiles : Profile
 
         CreateMap<KoboSyncPoint, KoboSyncPointDto>()
             .ForMemberSimple(dest => dest.DeviceId, src => src.KoboDeviceId)
+            .ForMember(dest => dest.ClientDevice,
+                opt => opt.MapFrom(src => src.ClientDevice))
             .ForMemberSimple(dest => dest.RemovedChapterCount, src => src.RemovedChapterIds.Count)
-            .ForMemberSimple(dest => dest.LastSync, src => new[] { src.ProgressSyncTime, src.ChapterSyncTime }.Max());
+            .ForMemberSimple(dest => dest.LastSync, src => new[] { src.ProgressSyncTime, src.ChapterSyncTime }.Max())
+            .ForMember(dest => dest.Profile, opt => opt.Ignore());
+
+        CreateMap<KoboImageStep, KoboImageStepDto>();
+        CreateMap<KoboImageStepDto, KoboImageStep>();
+        CreateMap<KoboDeviceProfile, KoboDeviceProfileDto>();
 
 
     }

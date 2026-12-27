@@ -18,6 +18,8 @@ using Kavita.Models.Entities.Enums.KavitaPlus;
 using Kavita.Models.Entities.Enums.UserPreferences;
 using Kavita.Models.Entities.Scrobble;
 using Kavita.Models.Entities.User;
+using Kavita.Models.Exceptions;
+using Kavita.Models.Extensions;
 using Kavita.Services.Builders;
 using Kavita.Services.Plus;
 using Kavita.Services.Plus.ScrobbleService;
@@ -178,6 +180,36 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         await unitOfWork.CommitAsync();
     }
 
+    private static async Task SetSeriesRating(IUnitOfWork unitOfWork, int userId, int seriesId, float rating, string? review = null)
+    {
+        var userRating = await unitOfWork.UserRepository.GetUserRatingAsync(seriesId, userId);
+        if (userRating == null)
+        {
+            userRating = new AppUserRating { AppUserId = userId, SeriesId = seriesId };
+            unitOfWork.DataContext.AppUserRating.Add(userRating);
+        }
+
+        userRating.Rating = rating;
+        userRating.HasBeenRated = true;
+        userRating.Review = review;
+        await unitOfWork.CommitAsync();
+    }
+
+    private static async Task SetChapterRating(IUnitOfWork unitOfWork, int userId, int seriesId, int chapterId, float rating, string? review = null)
+    {
+        var userRating = await unitOfWork.UserRepository.GetUserChapterRatingAsync(userId, chapterId);
+        if (userRating == null)
+        {
+            userRating = new AppUserChapterRating { AppUserId = userId, SeriesId = seriesId, ChapterId = chapterId };
+            unitOfWork.DataContext.AppUserChapterRating.Add(userRating);
+        }
+
+        userRating.Rating = rating;
+        userRating.HasBeenRated = true;
+        userRating.Review = review;
+        await unitOfWork.CommitAsync();
+    }
+
     private async Task<ScrobbleEvent> CreateScrobbleEvent(IUnitOfWork unitOfWork, int? seriesId = null)
     {
         var user = await unitOfWork.DataContext.Users.FirstAsync();
@@ -208,16 +240,17 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
     public async Task PostScrobbleUpdate_AuthErrors()
     {
         var (unitOfWork, context, _) = await CreateDatabase();
-        var (service, _, kavitaPlusApiService, _, _, _) = await Setup(unitOfWork, context);
+        var (service, licenseService, kavitaPlusApiService, _, _, _) = await Setup(unitOfWork, context);
 
         kavitaPlusApiService.PostScrobbleV3UpdateAsync(null!, "")
             .ReturnsForAnyArgs(new ScrobbleResponseDto()
             {
+                Reason = ScrobbleFailureReason.LicenseInvalid,
                 ErrorMessage = "Unauthorized"
             });
 
         var evt = await CreateScrobbleEvent(unitOfWork);
-        await Assert.ThrowsAsync<KavitaException>(async () =>
+        await Assert.ThrowsAsync<ScrobbleFailureException>(async () =>
         {
             await service.PostScrobbleUpdate(new ScrobbleV3Dto
             {
@@ -229,6 +262,9 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         });
         Assert.True(evt.IsErrored);
         Assert.Equal("Kavita+ subscription no longer active", evt.ErrorDetails);
+
+        // The license must be re-checked against Kavita+, so a lapsed subscription stops scrobbling entirely
+        await licenseService.Received(1).HasActiveLicense(true);
     }
 
     [Fact]
@@ -240,12 +276,13 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         kavitaPlusApiService.PostScrobbleV3UpdateAsync(null!, "")
             .ReturnsForAnyArgs(new ScrobbleResponseDto()
             {
-                ErrorMessage = "Unknown Series"
+                Reason = ScrobbleFailureReason.UnknownSeries,
+                ErrorMessage = "Unknown series"
             });
 
         var evt = await CreateScrobbleEvent(unitOfWork, 1);
 
-        await Assert.ThrowsAsync<KavitaException>(() => service.PostScrobbleUpdate(new ScrobbleV3Dto
+        await Assert.ThrowsAsync<ScrobbleFailureException>(() => service.PostScrobbleUpdate(new ScrobbleV3Dto
         {
             AuthenticationToken = null,
             Provider = ScrobbleProvider.AniList,
@@ -274,12 +311,13 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         kavitaPlusApiService.PostScrobbleV3UpdateAsync(null!, "")
             .ReturnsForAnyArgs(new ScrobbleResponseDto()
             {
+                Reason = ScrobbleFailureReason.InvalidAuthenticationToken,
                 ErrorMessage = "Access token is invalid"
             });
 
         var evt = await CreateScrobbleEvent(unitOfWork);
 
-        await Assert.ThrowsAsync<KavitaException>(async () =>
+        await Assert.ThrowsAsync<ScrobbleFailureException>(async () =>
         {
             await service.PostScrobbleUpdate(new ScrobbleV3Dto
             {
@@ -292,6 +330,79 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
 
         Assert.True(evt.IsErrored);
         Assert.Equal("Access Token needs to be rotated to continue scrobbling", evt.ErrorDetails);
+    }
+
+    [Theory]
+    [InlineData(ScrobbleFailureReason.RateLimited)]
+    [InlineData(ScrobbleFailureReason.ProviderUnavailable)]
+    public async Task PostScrobbleUpdate_TransientFailuresAreNotPersisted(ScrobbleFailureReason reason)
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var (service, _, kavitaPlusApiService, _, _, _) = await Setup(unitOfWork, context);
+
+        kavitaPlusApiService.PostScrobbleV3UpdateAsync(null!, "")
+            .ReturnsForAnyArgs(new ScrobbleResponseDto()
+            {
+                Reason = reason,
+                ErrorMessage = "Kavita+ is unavailable"
+            });
+
+        var evt = await CreateScrobbleEvent(unitOfWork, 1);
+
+        var ex = await Assert.ThrowsAsync<ScrobbleFailureException>(() => service.PostScrobbleUpdate(new ScrobbleV3Dto
+        {
+            AuthenticationToken = null,
+            Provider = ScrobbleProvider.AniList,
+            SeriesName = null,
+            Format = PlusMediaFormat.Manga,
+        }, string.Empty, evt));
+        Assert.Equal(reason, ex.Reason);
+
+        // Nothing may be recorded, otherwise the error row would suppress this series/provider on every later sync
+        Assert.False(evt.IsErrored);
+        Assert.Null(evt.ErrorDetails);
+
+        await unitOfWork.CommitAsync();
+        var errors = await unitOfWork.ScrobbleRepository.GetAllScrobbleErrorsForSeries(1);
+        Assert.Empty(errors);
+
+        // The series must not be blacklisted either, as it was a Kavita+ problem, not a matching problem
+        var series = await unitOfWork.SeriesRepository.GetSeriesByIdAsync(1);
+        Assert.NotNull(series);
+        Assert.False(series.IsBlacklisted);
+    }
+
+    [Fact]
+    public async Task PostScrobbleUpdate_UnclassifiedFailureIsTreatedAsUnknown()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var (service, _, kavitaPlusApiService, _, _, _) = await Setup(unitOfWork, context);
+
+        // An older Kavita+ that does not know about Reason still has to produce an error the user can see
+        kavitaPlusApiService.PostScrobbleV3UpdateAsync(null!, "")
+            .ReturnsForAnyArgs(new ScrobbleResponseDto()
+            {
+                ErrorMessage = "Something the provider said"
+            });
+
+        var evt = await CreateScrobbleEvent(unitOfWork, 1);
+
+        var ex = await Assert.ThrowsAsync<ScrobbleFailureException>(() => service.PostScrobbleUpdate(new ScrobbleV3Dto
+        {
+            AuthenticationToken = null,
+            Provider = ScrobbleProvider.AniList,
+            SeriesName = null,
+            Format = PlusMediaFormat.Manga,
+        }, string.Empty, evt));
+        Assert.Equal(ScrobbleFailureReason.Unknown, ex.Reason);
+
+        await unitOfWork.CommitAsync();
+        Assert.True(evt.IsErrored);
+        Assert.Equal("Something the provider said", evt.ErrorDetails);
+
+        var errors = await unitOfWork.ScrobbleRepository.GetAllScrobbleErrorsForSeries(1);
+        Assert.Single(errors);
+        Assert.Equal("Something the provider said", errors.First().Comment);
     }
 
     #endregion
@@ -641,7 +752,8 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
 
         licenseService.HasActiveLicense().Returns(false);
 
-        await service.ScrobbleSeriesRatingUpdate(1, 1, 1);
+        await SetSeriesRating(unitOfWork, 1, 1, 1);
+        await service.ScrobbleSeriesRatingUpdate(1, 1);
         var events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Empty(events);
     }
@@ -660,7 +772,8 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         var series = await unitOfWork.SeriesRepository.GetSeriesByIdAsync(1);
         Assert.NotNull(series);
 
-        await service.ScrobbleSeriesRatingUpdate(user.Id, series.Id, 1);
+        await SetSeriesRating(unitOfWork, user.Id, series.Id, 1);
+        await service.ScrobbleSeriesRatingUpdate(user.Id, series.Id);
         var events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Single(events);
         Assert.Equal(1, events.First().Rating);
@@ -669,13 +782,14 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         events.First().IsProcessed = true;
         await unitOfWork.CommitAsync();
 
-        await service.ScrobbleSeriesRatingUpdate(user.Id, series.Id, 5);
+        await SetSeriesRating(unitOfWork, user.Id, series.Id, 5);
+        await service.ScrobbleSeriesRatingUpdate(user.Id, series.Id);
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Equal(2, events.Count);
         Assert.Single(events, evt => evt.IsProcessed);
         Assert.Single(events, evt => !evt.IsProcessed);
 
-        await service.ScrobbleSeriesRatingUpdate(user.Id, series.Id, 5);
+        await service.ScrobbleSeriesRatingUpdate(user.Id, series.Id);
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Single(events, evt => !evt.IsProcessed);
         Assert.Equal(5, events.First(evt => !evt.IsProcessed).Rating);
@@ -971,6 +1085,29 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         Assert.True(reloaded.ScrobbleProviders[ScrobbleProvider.AniList].ScrobbleEventGenerationRan >= before);
     }
 
+    [Theory]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    public async Task CreateEventsFromExistingHistoryForSeries_OnlyUsersWithAccess(bool hasAccess, int expectedEvents)
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var (service, licenseService, _, _, _, _) = await Setup(unitOfWork, context);
+
+        licenseService.HasActiveLicense().Returns(true);
+
+        if (hasAccess)
+        {
+            await LinkUserToTestLibraryAsync(unitOfWork, context, 1);
+        }
+
+        await SetSeriesRating(unitOfWork, 1, 1, 4.5f);
+
+        await service.CreateEventsFromExistingHistoryForSeries(1);
+
+        var events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
+        Assert.Equal(expectedEvents, events.Count);
+    }
+
     #endregion
 
     #region Scrobble settings test
@@ -1003,22 +1140,25 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         var events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Empty(events);
 
-        await service.ScrobbleSeriesRatingUpdate(1, 1, 5);
+        await SetSeriesRating(unitOfWork, 1, 1, 5, "test");
+        await SetChapterRating(unitOfWork, 1, 1, 1, 5, "test");
+
+        await service.ScrobbleSeriesRatingUpdate(1, 1);
 
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Empty(events);
 
-        await service.ScrobbleChapterRatingUpdate(1, 1, 1, 5);
+        await service.ScrobbleChapterRatingUpdate(1, 1, 1);
 
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Empty(events);
 
-        await service.ScrobbleSeriesReviewUpdate(1, 1, string.Empty, "test");
+        await service.ScrobbleSeriesReviewUpdate(1, 1);
 
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Empty(events);
 
-        await service.ScrobbleChapterReviewUpdate(1, 1, 1, string.Empty, "test");
+        await service.ScrobbleChapterReviewUpdate(1, 1, 1);
 
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(1);
         Assert.Empty(events);
@@ -1091,8 +1231,10 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
         var testSeries = await unitOfWork.SeriesRepository.GetSeriesByIdAsync(testLib.Series.First().Id, SeriesIncludes.Chapters);
         Assert.NotNull(testSeries);
 
-        await service.ScrobbleSeriesRatingUpdate(1, testSeries.Id, 5);
-        await service.ScrobbleSeriesRatingUpdate(1, series.Id, 5);
+        await SetSeriesRating(unitOfWork, 1, testSeries.Id, 5);
+        await SetSeriesRating(unitOfWork, 1, series.Id, 5);
+        await service.ScrobbleSeriesRatingUpdate(1, testSeries.Id);
+        await service.ScrobbleSeriesRatingUpdate(1, series.Id);
 
         var events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(series.Id);
         Assert.Single(events);
@@ -1156,7 +1298,8 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
 
         await unitOfWork.CommitAsync();
 
-        await service.ScrobbleSeriesRatingUpdate(1, series.Id, 5);
+        await SetSeriesRating(unitOfWork, 1, series.Id, 5);
+        await service.ScrobbleSeriesRatingUpdate(1, series.Id);
 
         var events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(series.Id);
         Assert.Empty(events);
@@ -1165,7 +1308,7 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
 
         await unitOfWork.CommitAsync();
 
-        await service.ScrobbleSeriesRatingUpdate(1, series.Id, 5);
+        await service.ScrobbleSeriesRatingUpdate(1, series.Id);
 
         events = await unitOfWork.ScrobbleRepository.GetAllEventsForSeries(series.Id);
         Assert.Single(events);
@@ -1241,6 +1384,113 @@ public class ScrobblingServiceTests(ITestOutputHelper outputHelper): AbstractDbT
             .ToList();
         Assert.Single(afterSecondRun);
         Assert.Equal(afterFirstRun[0].Id, afterSecondRun[0].Id);
+    }
+
+    #endregion
+
+    #region Provider token checks
+
+    [Fact]
+    public void HasUsableToken_RequiresTokenAndResolvedExpiry()
+    {
+        var userProvider = new AppUserScrobbleProvider {Provider = ScrobbleProvider.AniList};
+
+        Assert.False(userProvider.HasUsableToken());
+
+        userProvider.AuthenticationToken = "token";
+        // Never synced, so the expiry is unknown and the token is assumed usable
+        Assert.True(userProvider.HasUsableToken());
+
+        // A sync ran but could not resolve the expiry, assumed valid
+        userProvider.LastSyncedUtc = DateTime.UtcNow;
+        Assert.True(userProvider.HasUsableToken());
+
+        userProvider.ValidUntilUtc = DateTime.UtcNow.AddHours(1);
+        Assert.True(userProvider.HasUsableToken());
+
+        userProvider.ValidUntilUtc = DateTime.UtcNow.AddHours(-1);
+        Assert.False(userProvider.HasUsableToken());
+
+        // No expiry (I.e. a Hardcover PAT)
+        userProvider.ValidUntilUtc = DateTime.MaxValue;
+        Assert.True(userProvider.HasUsableToken());
+    }
+
+    [Fact]
+    public async Task ProcessUpdatesSinceLastSync_SkipsEventWhenProviderHasNoToken()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var (service, licenseService, kavitaPlusApiService, _, _, _) = await Setup(unitOfWork, context);
+
+        licenseService.HasActiveLicense().Returns(Task.FromResult(true));
+
+        var user = await unitOfWork.UserRepository.GetUserByIdAsync(1);
+        Assert.NotNull(user);
+
+        // The user only has an AniList token, so a MangaBaka event can never be delivered
+        unitOfWork.ScrobbleRepository.Attach(new ScrobbleEvent
+        {
+            ScrobbleEventType = ScrobbleEventType.ChapterRead,
+            ScrobbleProvider = ScrobbleProvider.MangaBaka,
+            Format = PlusMediaFormat.Manga,
+            SeriesId = 1,
+            LibraryId = 1,
+            AppUserId = user.Id,
+            MangabakaId = 1,
+            ChapterNumber = 1,
+            VolumeNumber = 1,
+        });
+        await unitOfWork.CommitAsync();
+
+        await service.ProcessUpdatesSinceLastSync();
+
+        await kavitaPlusApiService.DidNotReceive().PostScrobbleV3UpdateAsync(Arg.Any<ScrobbleV3Dto>(), Arg.Any<string>());
+
+        // Nothing to deliver to, so cleanup removes the event rather than recording a series-level error
+        Assert.Equal(0, await context.ScrobbleEvent.CountAsync());
+        Assert.Empty(await unitOfWork.ScrobbleRepository.GetAllScrobbleErrorsForSeries(1));
+    }
+
+    [Fact]
+    public async Task ProcessUpdatesSinceLastSync_SkipsEventWhenTokenExpired()
+    {
+        var (unitOfWork, context, _) = await CreateDatabase();
+        var (service, licenseService, kavitaPlusApiService, _, _, _) = await Setup(unitOfWork, context);
+
+        licenseService.HasActiveLicense().Returns(Task.FromResult(true));
+        kavitaPlusApiService.GetRateLimitForProviderAsync(ScrobbleProvider.AniList, Arg.Any<string>(), Arg.Any<string>())
+            .Returns(KPlusResult<int>.Success(100));
+
+        var user = await unitOfWork.UserRepository.GetUserByIdAsync(1);
+        Assert.NotNull(user);
+
+        user.ScrobbleProviders[ScrobbleProvider.AniList].ValidUntilUtc = DateTime.UtcNow.AddDays(-1);
+        user.ScrobbleProviders[ScrobbleProvider.AniList].LastSyncedUtc = DateTime.UtcNow.AddDays(-2);
+        unitOfWork.UserRepository.Update(user);
+        await unitOfWork.CommitAsync();
+
+        unitOfWork.ScrobbleRepository.Attach(new ScrobbleEvent
+        {
+            ScrobbleEventType = ScrobbleEventType.ChapterRead,
+            ScrobbleProvider = ScrobbleProvider.AniList,
+            Format = PlusMediaFormat.Manga,
+            SeriesId = 1,
+            LibraryId = 1,
+            AppUserId = user.Id,
+            AniListId = 39115,
+            ChapterNumber = 1,
+            VolumeNumber = 1,
+        });
+        await unitOfWork.CommitAsync();
+
+        await service.ProcessUpdatesSinceLastSync();
+
+        await kavitaPlusApiService.DidNotReceive().PostScrobbleV3UpdateAsync(Arg.Any<ScrobbleV3Dto>(), Arg.Any<string>());
+
+        var errors = await unitOfWork.ScrobbleRepository.GetAllScrobbleErrorsForSeries(1);
+        var error = Assert.Single(errors);
+        Assert.Contains("token has expired", error.Comment);
+        Assert.Equal(ScrobbleProvider.AniList, error.Provider);
     }
 
     #endregion

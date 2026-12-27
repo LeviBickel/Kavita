@@ -69,6 +69,9 @@
           @if (entry().errorMessage) {
             <span class="mx-1 dot-separator"></span>{{entry().errorMessage! | auditLogError}}
           }
+          @if (entry().scrobbleDetails?.extraInformation; as extraInformation) {
+            <span class="mx-1 dot-separator"></span>{{extraInformation}}
+          }
         </div>
       </div>
 
@@ -89,7 +92,7 @@
           </button>
         }
 
-        @if ((entry().category === KavitaPlusAuditCategory.Match || entry().status === AuditStatus.Failure) && !!entry().libraryId) {
+        @if (accountService.hasAdminRole() && (entry().category === KavitaPlusAuditCategory.Match || entry().status === AuditStatus.Failure) && !!entry().libraryId) {
           <button class="btn btn-outline-primary btn-sm" (click)="matchSeries()">
             <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i> {{t('match')}}
           </button>

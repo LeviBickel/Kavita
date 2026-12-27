@@ -1,23 +1,11 @@
 <div class="main-container">
-<app-side-nav-companion-bar />
-
-  @let isAdmin = accountService.hasAdminRole();
-
+  <app-side-nav-companion-bar />
   <ng-container *transloco="let t; prefix: 'dashboard'">
-    @if (libraries$ | async; as libraries) {
-      @if (libraries.length === 0) {
-        <div class="mt-3">
-          @if (isAdmin) {
-            <div class="d-flex justify-content-center">
-              <p>{{t('no-libraries')}} <a routerLink="/settings" [fragment]="SettingsTabId.Libraries">{{t('server-settings-link')}}</a>.</p>
-            </div>
-          } @else {
-            <div class="d-flex justify-content-center">
-              <p>{{t('not-granted')}}</p>
-            </div>
-          }
-        </div>
-      }
+    @if (showEmptyState()) {
+      <div class="mt-3">
+        <app-dashboard-empty-state [libraryCount]="libraries()?.length ?? 0" [state]="emptyStateResource.value()"
+                                   (changed)="reloadEmptyState()" />
+      </div>
     }
 
     @for(stream of streams; track stream.id) {
@@ -41,7 +29,7 @@
 
 
       <ng-template #smartFilter let-stream: DashboardStream>
-        @if(stream.api | async; as data) {
+        @if(streamData()[stream.id]; as data) {
           <app-carousel-reel
             [items]="data"
             [title]="stream.name"
@@ -72,7 +60,7 @@
       </ng-template>
 
       <ng-template #onDeck let-stream: DashboardStream>
-        @if(stream.api | async; as data) {
+        @if(streamData()[stream.id]; as data) {
           <app-carousel-reel
             [items]="data"
             [title]="t('on-deck-title')"
@@ -88,7 +76,7 @@
       </ng-template>
 
       <ng-template #recentlyUpdated let-stream: DashboardStream>
-        @if(stream.api | async; as data) {
+        @if(streamData()[stream.id]; as data) {
           <!-- NOTE: We cannot paginate this (backend cannot provide page info) so this would load endlessly -->
           <app-carousel-reel
             [items]="data"
@@ -103,7 +91,7 @@
       </ng-template>
 
       <ng-template #newlyUpdated let-stream: DashboardStream>
-        @if(stream.api | async; as data) {
+        @if(streamData()[stream.id]; as data) {
           <app-carousel-reel
             [items]="data"
             [title]="t('recently-added-title')"
@@ -119,7 +107,7 @@
       </ng-template>
 
       <ng-template #moreInGenre let-stream: DashboardStream>
-        @if(stream.api | async; as data) {
+        @if(streamData()[stream.id]; as data) {
           <app-carousel-reel
             [items]="data"
             [title]="t('more-in-genre-title', {genre: genre?.title})"
@@ -134,7 +122,29 @@
       </ng-template>
     }
 
-    <app-loading [loading]="isLoadingDashboard() || (streamCount !== streamsLoaded)" />
+    @if (!isLoadingDashboard() && streams.length === 0 && !showEmptyState()) {
+      <app-empty-state [titleKey]="'no-streams-title'" [descriptionKey]="'no-streams-description'" [i18nPrefix]="'dashboard'">
+        <i icon class="fa-solid fa-table-columns" aria-hidden="true"></i>
+        @if (!accountService.hasReadOnlyRole()) {
+          <div actions class="mt-3">
+            <a class="btn btn-primary" routerLink="/settings" [fragment]="SettingsTabId.Customize">{{t('customize-dashboard')}}</a>
+          </div>
+        }
+      </app-empty-state>
+    }
+
+    @if (allStreamsEmpty() && !showEmptyState()) {
+      <app-empty-state [titleKey]="'all-streams-empty-title'" [descriptionKey]="'all-streams-empty-description'" [i18nPrefix]="'dashboard'">
+        <i icon class="fa-solid fa-table-columns" aria-hidden="true"></i>
+        @if (!accountService.hasReadOnlyRole()) {
+          <div actions class="mt-3">
+            <a class="btn btn-primary" routerLink="/settings" [fragment]="SettingsTabId.Customize">{{t('customize-dashboard')}}</a>
+          </div>
+        }
+      </app-empty-state>
+    }
+
+    <app-loading [loading]="isLoadingDashboard() || isLoadingStreams()" />
   </ng-container>
 </div>
 

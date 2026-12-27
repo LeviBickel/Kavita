@@ -1,9 +1,10 @@
+using System;
 using System.Linq;
 using AutoMapper;
-using Kavita.Models.Constants;
 using Kavita.Models.DTOs.Kobo;
 using Kavita.Models.Entities;
 using Kavita.Models.Entities.Enums;
+using Kavita.Models.Entities.Metadata;
 using Kavita.Models.Entities.Person;
 using Kavita.Models.Entities.User;
 using Kavita.Models.Extensions;
@@ -23,16 +24,11 @@ public class AutoMapperKoboProfile: Profile
 
         CreateMap<Chapter, KoboSeriesDto>()
             .ForMemberSimple(d => d.Id, c => c.Volume.SeriesId.ToString())
-            .ForMemberSimple(d => d.Name, c => c.Volume.Series.Name)
-            .ForMemberSimple(d => d.NumberFloat, c => c.SortOrder)
-            .ForMemberSimple(d => d.Number, c =>
-                c.Volume.MinNumber == ParserConstants.LooseLeafVolumeNumber ? c.Range
-                : c.MinNumber != ParserConstants.DefaultChapterNumber ? c.Range
-                    : c.Volume.MinNumber == ParserConstants.SpecialVolumeNumber ? string.Empty
-                        : c.Volume.MinNumber.ToString());
+            .ForMemberSimple(d => d.Name, c => c.Volume.Series.Name);
 
+        // Title is set by KoboSyncService from the naming service
         CreateMap<Chapter, KoboBookMetadataDto>()
-            .ForMemberSimple(d => d.Title, c => string.IsNullOrEmpty(c.TitleName) ? c.Title : c.TitleName)
+            .ForMember(d => d.Title, opt => opt.Ignore())
             .ForMemberSimple(d => d.LibraryType, c => c.Volume.Series.Library.Type)
             .ForMemberSimple(d => d.WorkId, c => c.Id.ToString())
             .ForMemberSimple(d => d.CoverImageId, c => c.Id.ToString())
@@ -44,7 +40,11 @@ public class AutoMapperKoboProfile: Profile
                 .Select(p => p.Person.Name)))
             .ForMemberSimple(d => d.Description, c => c.Summary)
             // Kobo has an aneurysm if there is no language present, default to English
-            .ForMemberSimple(d => d.Language, c => c.Language ?? "en")
+            .ForMemberSimple(d => d.Language, c => string.IsNullOrEmpty(c.Language) ? "en" : c.Language)
+            .ForMember(d => d.ContributorRoles, opt => opt.MapFrom(c => c.People
+                .Where(p => p.Role == PersonRole.Writer
+                            || p.Role == PersonRole.Translator
+                            || p.Role == PersonRole.Editor)))
             .ForMember(d => d.Publisher, opt => opt.MapFrom(c => c.People
                 .Where(p => p.Role == PersonRole.Publisher)
                 .OrderBy(p => p.PersonId)
@@ -60,7 +60,7 @@ public class AutoMapperKoboProfile: Profile
             .ForMemberSimple(d => d.Id, c => c.Id.ToString())
             .ForMemberSimple(d => d.CrossRevisionId, c => c.Id.ToString())
             .ForMemberSimple(d => d.ImageId, c => c.Id.ToString())
-            .ForMemberSimple(d => d.Title, c => string.IsNullOrEmpty(c.TitleName) ? c.Title : c.TitleName)
+            .ForMember(d => d.Title, opt => opt.Ignore())
             .ForMemberSimple(d => d.Description, c => c.Summary)
             .ForMemberSimple(d => d.Language, c => c.Language ?? "en")
             .ForMember(d => d.Locale, opt => opt.MapFrom(c => new KoboLocaleDto
@@ -82,42 +82,36 @@ public class AutoMapperKoboProfile: Profile
                             || p.Role == PersonRole.Translator
                             || p.Role == PersonRole.Editor)))
             .ForMember(d => d.Series, opt => opt.MapFrom(c => c))
-            ;
-
-        CreateMap<Chapter, KoboBookDetailsDto>()
-            .ForMemberSimple(d => d.KoboId, c => c.Id.ToString())
-            .ForMemberSimple(d => d.WorkId, c => c.Id.ToString())
-            .ForMemberSimple(d => d.CrossRevisionId, c => c.Id.ToString())
-            .ForMemberSimple(d => d.ImageId, c => c.Id.ToString())
-            .ForMemberSimple(d => d.Title, c => string.IsNullOrEmpty(c.TitleName) ? c.Title : c.TitleName)
-            .ForMemberSimple(d => d.Description, c => c.Summary)
-            .ForMemberSimple(d => d.Language, c => string.IsNullOrEmpty(c.Language) ? "en" : c.Language)
-            .ForMemberSimple(d => d.Locale, c => new KoboLocaleDto
-            {
-                LanguageCode = ToIso6392(c.Language)
-            })
             .ForMemberSimple(d => d.ISBN, c => c.ISBN ?? string.Empty)
-            .ForMember(d => d.Contributors, opt => opt.MapFrom(c => string.Join(", ",
-                c.People
-                    .Where(p => p.Role == PersonRole.Writer)
-                    .OrderBy(p => p.PersonId)
-                    .Select(p => p.Person.Name))))
             .ForMember(d => d.ContributorRoles, opt => opt.MapFrom(c => c.People
                 .Where(p => p.Role == PersonRole.Writer
                             || p.Role == PersonRole.Translator
                             || p.Role == PersonRole.Editor)))
-            .ForMemberSimple(d => d.PublisherName, c => c.People
-                .Where(p => p.Role == PersonRole.Publisher)
-                .OrderBy(p => p.PersonId)
-                .Select(p => p.Person.Name)
-                .FirstOrDefault() ?? string.Empty)
-            .ForMember(d => d.SeriesName, opt => opt.MapFrom(c => c.Volume.Series.Name))
-            .ForMember(d => d.SeriesNumber, opt => opt.MapFrom(c =>
-                c.MinNumber == ParserConstants.DefaultChapterNumber
-                    ? c.Volume.MinNumber.ToString()
-                    : c.MinNumber.ToString()));
+            ;
+
+        CreateMap<KoboBookMetadataDto, KoboBookDetailsDto>()
+            .ForMemberSimple(d => d.KoboId, m => m.WorkId)
+            .ForMemberSimple(d => d.WorkId, m => m.WorkId)
+            .ForMemberSimple(d => d.CrossRevisionId, m => m.CrossRevisionId)
+            .ForMemberSimple(d => d.ImageId, m => m.CoverImageId)
+            .ForMemberSimple(d => d.Title, m => m.Title)
+            .ForMemberSimple(d => d.Description, m => m.Description)
+            .ForMemberSimple(d => d.Language, m => m.Language)
+            .ForMemberSimple(d => d.Locale, m => new KoboLocaleDto
+            {
+                LanguageCode = ToIso6392(m.Language)
+            })
+            .ForMemberSimple(d => d.ISBN, m => m.ISBN)
+            .ForMember(d => d.Contributors, opt => opt.MapFrom(m => string.Join(", ", m.Contributors)))
+            .ForMemberSimple(d => d.ContributorRoles, m => m.ContributorRoles)
+            .ForMemberSimple(d => d.PublisherName, m => m.Publisher != null ? m.Publisher.Name : string.Empty)
+            .ForMemberSimple(d => d.PublicationDate, m => m.PublicationDate)
+            .ForMember(d => d.SeriesName, opt => opt.MapFrom(m => m.Series != null ? m.Series.Name : string.Empty))
+            .ForMember(d => d.SeriesNumber, opt => opt.MapFrom(m => m.Series != null ? m.Series.Number : string.Empty))
+            ;
 
         CreateMap<AppUserChapterRating, KoboReviewDto>()
+            .ForMemberSimple(d => d.Id, r => r.Id.ToString())
             .ForMemberSimple(d => d.AuthorDisplayName, r => r.AppUser.UserName)
             .ForMemberSimple(d => d.Body, r => r.Review)
             .ForMemberSimple(d => d.CreationDate, r => r.Created)
@@ -128,6 +122,19 @@ public class AutoMapperKoboProfile: Profile
             .ForMember(d => d.Rating, opt => opt.MapFrom(c => (int) c.Rating))
             .ForMemberSimple(d => d.RevisionId, r => r.ChapterId.ToString())
             .ForMemberSimple(d => d.Title, r => r.AppUser.UserName + "'s review")
+            ;
+        CreateMap<ExternalReview, KoboReviewDto>()
+            .ForMemberSimple(d => d.Id, r => r.Id.ToString())
+            .ForMemberSimple(d => d.AuthorDisplayName, r => r.Username)
+            .ForMemberSimple(d => d.Body, r => r.BodyJustText)
+            .ForMemberSimple(d => d.CreationDate, r => DateTime.UtcNow)
+            .ForMemberSimple(d => d.CrossRevisionId, r => r.ChapterId.ToString())
+            .ForMemberSimple(d => d.KoboId, r => r.Id.ToString())
+            .ForMemberSimple(d => d.ProductId, r => r.ChapterId.ToString())
+            .ForMemberSimple(d => d.PublicationId, r => r.ChapterId.ToString())
+            .ForMember(d => d.Rating, opt => opt.MapFrom(c => Math.Max(0, Math.Min(5, (c.Score + 10) / 20))))
+            .ForMemberSimple(d => d.RevisionId, r => r.ChapterId.ToString())
+            .ForMemberSimple(d => d.Title, r => r.Username + "'s review")
             ;
     }
 

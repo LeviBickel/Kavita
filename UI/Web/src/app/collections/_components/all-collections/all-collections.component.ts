@@ -9,7 +9,6 @@ import {
   TemplateRef,
   viewChild
 } from '@angular/core';
-import {Router} from '@angular/router';
 import {DecimalPipe} from '@angular/common';
 import {CardDetailLayoutComponent} from '../../../cards/card-detail-layout/card-detail-layout.component';
 import {
@@ -53,7 +52,6 @@ import {CreateSmartCollectionComponent} from "../create-smart-collection/create-
 export class AllCollectionsComponent implements OnInit {
 
   private readonly collectionService = inject(CollectionTagService);
-  private readonly router = inject(Router);
   private readonly jumpbarService = inject(JumpbarService);
   public readonly imageService = inject(ImageService);
   public readonly accountService = inject(AccountService);
@@ -84,8 +82,6 @@ export class AllCollectionsComponent implements OnInit {
 
 
   constructor() {
-    this.router.routeReuseStrategy.shouldReuseRoute = () => false;
-
     this.bulkSelectionService.registerDataSource('collection', () => this.collections());
     this.bulkSelectionService.registerPostAction((res: ActionResult<UserCollection[]>) => {
       if (res.effect === 'none') return;

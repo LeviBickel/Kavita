@@ -5,4 +5,8 @@ export enum FilterEntityType {
   Annotation = 3
 }
 
-export const allFilterEntityTypes = [FilterEntityType.Series, FilterEntityType.ReadingList];
+/**
+ * Smart filter types the dashboard and Customize can render. Person and Annotation filters can be saved but are hidden until they render
+ * When adding a new supported type ensure DashboardComponent#smartFilterNextPage is updated to support it as well
+ */
+export const renderableFilterEntityTypes = [FilterEntityType.Series, FilterEntityType.ReadingList];

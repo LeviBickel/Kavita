@@ -22,12 +22,18 @@ public sealed record ProcessSeriesArgs
     /// Null on a library scan
     /// </summary>
     public SeriesScanTargetDto? SeriesScan { get; init; }
+    /// <summary>
+    /// Library roots that no longer exist. A chapter whose files are all under one is kept
+    /// </summary>
+    /// <remarks>This is so we can easily change roots</remarks>
+    public IReadOnlyList<string> MissingRoots { get; init; } = [];
 }
 
 /// <param name="SeriesId">Null when nothing was saved</param>
 /// <param name="Failed">The update threw or could not be saved, as opposed to having nothing to process</param>
+/// <param name="Pages">The saved series' page count</param>
 public sealed record ProcessSeriesResult(int? SeriesId, bool SeriesAdded, int ChaptersAdded, int ChaptersUpdated, int ChaptersRemoved,
-    bool Failed = false)
+    bool Failed = false, int Pages = 0)
 {
     public static readonly ProcessSeriesResult NotSaved = new(null, false, 0, 0, 0);
     public static readonly ProcessSeriesResult UpdateFailed = new(null, false, 0, 0, 0, Failed: true);

@@ -7,6 +7,7 @@ using Kavita.Common.Helpers;
 using Kavita.Models.Attributes;
 using Kavita.Models.Entities.Enums;
 using Kavita.Models.Entities.Interfaces;
+using Kavita.Models.Entities.Kobo;
 using Kavita.Models.Entities.Progress;
 using Kavita.Models.Entities.ReadingLists;
 using Kavita.Models.Entities.Scrobble;
@@ -16,6 +17,11 @@ namespace Kavita.Models.Entities.User;
 
 public class AppUser : IdentityUser<int>, IHasConcurrencyToken, IHasCoverImageFile
 {
+    public override string? NormalizedUserName
+    {
+        get => UserName?.ToUpperInvariant();
+        set { }
+    }
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastActive { get; set; }
@@ -30,6 +36,7 @@ public class AppUser : IdentityUser<int>, IHasConcurrencyToken, IHasCoverImageFi
     public AppUserPreferences UserPreferences { get; set; } = null!;
     public ICollection<AppUserReadingProfile> ReadingProfiles { get; set; } = null!;
     public ICollection<ClientDevice> ClientDevices { get; set; } = null!;
+    public ICollection<KoboDeviceProfile> KoboDeviceProfiles { get; set; } = null!;
     /// <summary>
     /// Bookmarks associated with this User
     /// </summary>
@@ -172,17 +179,12 @@ public class AppUser : IdentityUser<int>, IHasConcurrencyToken, IHasCoverImageFi
         RowVersion++;
     }
 
-    public void UpdateLastActive()
-    {
-        LastActive = DateTime.Now;
-        LastActiveUtc = DateTime.UtcNow;
-    }
 
     public string GetOpdsAuthKey()
     {
         if (AuthKeys == null || AuthKeys.Count == 0)
         {
-            throw new ArgumentNullException("AuthKeys not loaded");
+            throw new ArgumentNullException("AuthKeys");
         }
 
         return AuthKeys.Where(k => k.Name == AuthKeyHelper.OpdsKeyName).Select(k => k.Key).First();

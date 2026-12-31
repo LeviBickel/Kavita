@@ -245,6 +245,7 @@ public class MigrationService(IUnitOfWork unitOfWork, DataContext context, IVers
             await new ManualMigrateClientDeviceTypes().RunAsync(context, logger);
             await new ManualMigrateKoboFixedLayoutReannounce().RunAsync(context, logger);
             await new ManualMigrateNormalizedUsername().RunAsync(context, logger);
+            await new ManualMigrateAppUserCollectionSmartFilterIdBackfill().RunAsync(context, logger);
 
             #endregion
 
